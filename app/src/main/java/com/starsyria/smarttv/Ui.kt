@@ -10,16 +10,19 @@ import android.widget.TextView
 object Ui {
   fun px(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 
-  private fun shape(c: Context, color: Long) = GradientDrawable().apply {
-    setColor(color.toInt()); cornerRadius = px(c, 22).toFloat(); setStroke(px(c, 1), 0x66FF9F1C)
+  private fun shape(c: Context, top: Long, bottom: Long, edge: Long) = GradientDrawable(
+    GradientDrawable.Orientation.TL_BR, intArrayOf(top.toInt(), bottom.toInt())).apply {
+    cornerRadius = px(c, 24).toFloat(); setStroke(px(c, 1), edge.toInt())
   }
 
-  fun glass(c: Context) = StateListDrawable().apply {
-    addState(intArrayOf(android.R.attr.state_selected), shape(c, 0xFFFF9F1C))
-    addState(intArrayOf(android.R.attr.state_focused), shape(c, 0x66FF9F1C))
-    addState(intArrayOf(android.R.attr.state_pressed), shape(c, 0x66FF9F1C))
-    addState(intArrayOf(), shape(c, 0x1FFFFFFF))
-  }
+  /** زجاج مائي: لمعة من الأعلى وتموّج برتقالي عند اللمس */
+  fun glass(c: Context) = android.graphics.drawable.RippleDrawable(
+    android.content.res.ColorStateList.valueOf(0x55FF9F1C),
+    StateListDrawable().apply {
+      addState(intArrayOf(android.R.attr.state_selected), shape(c, 0xFFFFC266, 0xFFFF8A00, 0xFFFFD9A0))
+      addState(intArrayOf(android.R.attr.state_focused), shape(c, 0x88FFB347, 0x44FF7A00, 0xFFFF9F1C))
+      addState(intArrayOf(), shape(c, 0x33FFFFFF, 0x0DFF9F1C, 0x55FFB347))
+    }, null)
 
   fun chip(c: Context, label: String, action: (TextView) -> Unit) = TextView(c).apply {
     text = label; textSize = 14f; gravity = Gravity.CENTER
