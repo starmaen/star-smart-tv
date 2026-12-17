@@ -19,6 +19,7 @@ class MainActivity : Activity() {
   private var shown = listOf<Item>()
   private var type = Playlist.LIVE
   private var group: String? = null
+  private var shelf: String? = null
   private var request = 0
   private val tabs = ArrayList<TextView>()
     private var section = 0
@@ -41,12 +42,13 @@ class MainActivity : Activity() {
     super.onCreate(saved)
     window.statusBarColor = 0xFF000000.toInt()
     type = intent.getIntExtra("type", Playlist.LIVE)
+    shelf = intent.getStringExtra("action")?.takeIf { it == "fav" || it == "recent" }
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; background = Ui.background()
     }
     val bar = LinearLayout(this)
     listOf("مباشر", "أفلام", "مسلسلات").forEachIndexed { i, t ->
-            val c = Ui.chip(this, t) { type = i; group = null; channel = null; filter() }
+            val c = Ui.chip(this, t) { shelf = null; type = i; group = null; channel = null; filter() }
       tabs.add(c); bar.addView(c)
     }
         bar.addView(Ui.chip(this, "▶ يوتيوب") {
@@ -55,6 +57,8 @@ class MainActivity : Activity() {
     bar.addView(Ui.chip(this, "🎬 مواقع الأفلام") { sitesMenu() })
     groupChip = Ui.chip(this, "") { pickGroup() }
     bar.addView(groupChip)
+    bar.addView(Ui.chip(this, "⭐ المفضلة") { shelf = "fav"; filter() })
+    bar.addView(Ui.chip(this, "🕘 الأخيرة") { shelf = "recent"; filter() })
     bar.addView(Ui.chip(this, "الباقات") { packages() })
     bar.addView(Ui.chip(this, "حول") {
       AlertDialog.Builder(this).setTitle("Star Smart TV")
@@ -93,6 +97,12 @@ class MainActivity : Activity() {
     status = TextView(this).apply { setTextColor(-1); setPadding(32, 12, 32, 4) }
     list = ListView(this).apply { divider = null; dividerHeight = Ui.px(context, 6); setPadding(16, 0, 16, 0) }
     list.setOnItemClickListener { _, _, i, _ -> open(i) }
+    list.setOnItemLongClickListener { _, _, i, _ ->
+      val added = Shelf.toggle(this, shown[i])
+      Toast.makeText(this, if (added) "أضيفت إلى المفضلة ⭐" else "حذفت من المفضلة", Toast.LENGTH_SHORT).show()
+      if (shelf == "fav") filter()
+      true
+    }
     root.addView(scroll)
     root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16, 4, 16, 0) })
     root.addView(filters)
@@ -324,6 +334,10 @@ class MainActivity : Activity() {
         (group == null || it.group == group || it.library == group) &&
         it.name.contains(q, true)
     }
+    if (shelf == null && !vod) shown = Shelf.merge(this, shown)
+    shelf?.let { s -> shown = Shelf.list(this, s).filter { it.name.contains(q, true) } }
+    filters.visibility = if (shelf == null) android.view.View.VISIBLE else android.view.View.GONE
+    if (shelf != null) tabs.forEach { it.isSelected = false }
     list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, shown.map { it.name }) {
       override fun getView(i: Int, v: android.view.View?, p: android.view.ViewGroup) =
         (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context); textSize = 15f

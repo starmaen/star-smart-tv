@@ -33,6 +33,8 @@ class Icon(c: Context, private val kind: String, private val size: Int) : Drawab
       "series" -> { box(11f, 18f, 31f, 36f); line(17f, 13f, 36f, 13f, 36f, 30f) }
       "youtube" -> { box(10f, 14f, 38f, 34f); line(21f, 19f, 29f, 24f, 21f, 29f, 21f, 19f) }
       "web" -> { canvas.drawCircle(24f, 24f, 13f, p); canvas.drawOval(18f, 11f, 30f, 37f, p); line(11f, 24f, 37f, 24f) }
+      "fav" -> line(24f, 11f, 28f, 20f, 37f, 20f, 30f, 27f, 33f, 36f, 24f, 31f, 15f, 36f, 18f, 27f, 11f, 20f, 20f, 20f, 24f, 11f)
+      "recent" -> { canvas.drawCircle(24f, 24f, 13f, p); line(24f, 16f, 24f, 24f, 31f, 28f) }
       "pack" -> { line(24f, 11f, 36f, 17f, 36f, 31f, 24f, 37f, 12f, 31f, 12f, 17f, 24f, 11f); line(12f, 17f, 24f, 23f, 36f, 17f); line(24f, 23f, 24f, 37f) }
       else -> line(19f, 15f, 33f, 24f, 19f, 33f, 19f, 15f)
     }

@@ -26,7 +26,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import kotlin.concurrent.thread
 
-object Queue { var items = listOf<Item>() }
+object Queue { var items = listOf<Item>(); val alts = HashMap<String, List<String>>() }
 
 class PlayerActivity : Activity() {
   private var player: ExoPlayer? = null
@@ -36,6 +36,9 @@ class PlayerActivity : Activity() {
   private var referer = ""
   private var subs = listOf<Uri>()
   private var position = 0L
+  private var links = listOf<String>()
+  private var link = 0
+  private val stalled = Runnable { if (player?.playbackState == Player.STATE_BUFFERING) failover() }
   private var request = 0
   private lateinit var caption: TextView
   private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
@@ -60,6 +63,13 @@ class PlayerActivity : Activity() {
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
     add("⛶ العرض") { nextLevel() }
     applyLevel()
+    fun saverLabel() = if (prefs.getBoolean("saver", true)) "📶 توفير ✓" else "📶 توفير ✗"
+    bar.addView(Ui.chip(this, saverLabel()) { chip ->
+      val on = !prefs.getBoolean("saver", true)
+      prefs.edit().putBoolean("saver", on).apply()
+      chip.text = saverLabel()
+      player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setForceLowestBitrate(on).build() }
+    })
     add("تدوير") {
       requestedOrientation = if (resources.configuration.orientation == 2)
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -162,10 +172,13 @@ class PlayerActivity : Activity() {
     val item = Queue.items.getOrNull(index) ?: return finish()
     val id = ++request
     stream = null; subs = emptyList(); position = 0
+    Shelf.recent(this, item)
+    links = Queue.alts[item.url] ?: listOf(item.url); link = 0
+    caption.removeCallbacks(stalled)
     showCaption("")
     player?.stop()
     player?.clearMediaItems()
-    if (!item.url.startsWith("ia:")) { start(item.url); return }
+    if (!item.url.startsWith("ia:")) { start(links[0]); return }
     Toast.makeText(this, "جارٍ فتح ${item.name}…", Toast.LENGTH_SHORT).show()
     thread {
       val key = item.url.drop(3)
@@ -182,6 +195,14 @@ class PlayerActivity : Activity() {
         }
       }
     }
+  }
+
+  private fun failover(): Boolean {
+    if (link + 1 >= links.size) return false
+    Toast.makeText(this, "الرابط ضعيف، جارٍ تجربة رابط آخر…", Toast.LENGTH_SHORT).show()
+    position = 0
+    start(links[++link])
+    return true
   }
 
   private fun start(url: String) { stream = url; prepare() }
@@ -245,12 +266,20 @@ class PlayerActivity : Activity() {
     if (referer.isNotBlank()) http.setDefaultRequestProperties(mapOf("Referer" to referer))
     val p = ExoPlayer.Builder(this, renderers)
       .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+      .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().apply {
+        if (prefs.getBoolean("saver", true)) setBufferDurationsMs(30_000, 90_000, 4_000, 8_000)
+      }.build())
       .build()
     player = p
     view.player = p
-    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage(prefs.getString("sublang", "ar")).build()
+    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage(prefs.getString("sublang", "ar")).setForceLowestBitrate(prefs.getBoolean("saver", true)).build()
     p.addListener(object : Player.Listener {
+      override fun onPlaybackStateChanged(state: Int) {
+        caption.removeCallbacks(stalled)
+        if (state == Player.STATE_BUFFERING) caption.postDelayed(stalled, 25_000)
+      }
       override fun onPlayerError(error: PlaybackException) {
+        if (failover()) return
         Toast.makeText(this@PlayerActivity, "تعذّر التشغيل: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
       }
     })
@@ -258,6 +287,7 @@ class PlayerActivity : Activity() {
   }
 
   override fun onStop() {
+    caption.removeCallbacks(stalled)
     player?.let {
       if (it.mediaItemCount > 0) position = if (it.isCurrentMediaItemLive) 0 else it.currentPosition
       it.release()
