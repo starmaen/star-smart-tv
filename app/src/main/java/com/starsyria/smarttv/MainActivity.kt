@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     bar.addView(Ui.chip(this, "🎬 مواقع الأفلام") { sitesMenu() })
     groupChip = Ui.chip(this, "") { pickGroup() }
     bar.addView(groupChip)
+    bar.addView(Ui.chip(this, "🩺 فحص") { healthMenu() })
     bar.addView(Ui.chip(this, "⭐ المفضلة") { shelf = "fav"; filter() })
     bar.addView(Ui.chip(this, "🕘 الأخيرة") { shelf = "recent"; filter() })
     bar.addView(Ui.chip(this, "الباقات") { packages() })
@@ -266,6 +267,32 @@ class MainActivity : Activity() {
     status.text = "$e${shown.size} عنصر  $note"
   }
 
+  private var checking = false
+
+  private fun healthMenu() {
+    AlertDialog.Builder(this).setTitle("فاحص القنوات")
+      .setItems(arrayOf("فحص المعروضة (أول 100)", "إظهار القنوات المخفية")) { _, i ->
+        if (i == 1) { Health.reset(this); filter() } else checkShown()
+      }.show()
+  }
+
+  private fun checkShown() {
+    if (checking) return
+    val channels = shown.filter { it.type == Playlist.LIVE }.take(100).map { Queue.alts[it.url] ?: listOf(it.url) }
+    if (channels.isEmpty()) { Toast.makeText(this, "الفحص للقنوات المباشرة", Toast.LENGTH_SHORT).show(); return }
+    checking = true
+    thread {
+      val bad = Health.check(applicationContext, channels) { n ->
+        runOnUiThread { status.text = "جارٍ الفحص $n من ${channels.size}…" }
+      }
+      runOnUiThread {
+        checking = false
+        filter()
+        Toast.makeText(this, if (bad < 0) "فشلت كلها، تحقق من الإنترنت" else "أُخفيت $bad قناة معطلة", Toast.LENGTH_LONG).show()
+      }
+    }
+  }
+
   private fun pickGroup() {
     val items = all.filter { it.type == type }
     val g = listOf("الكل") + items.map { it.library }.filter { it.isNotEmpty() }.distinct() +
@@ -335,12 +362,15 @@ class MainActivity : Activity() {
         it.name.contains(q, true)
     }
     if (shelf == null && !vod) shown = Shelf.merge(this, shown)
+    val dead = Health.dead(this)
+    if (shelf == null && !vod && dead.isNotEmpty())
+      shown = shown.filter { i -> (Queue.alts[i.url] ?: listOf(i.url)).any { it !in dead } }
     shelf?.let { s -> shown = Shelf.list(this, s).filter { it.name.contains(q, true) } }
     filters.visibility = if (shelf == null) android.view.View.VISIBLE else android.view.View.GONE
     if (shelf != null) tabs.forEach { it.isSelected = false }
     list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, shown.map { it.name }) {
       override fun getView(i: Int, v: android.view.View?, p: android.view.ViewGroup) =
-        (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context); textSize = 15f
+        (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context); textSize = 15f; gravity = android.view.Gravity.CENTER_VERTICAL; Logos.bind(this, shown[i].logo)
           compoundDrawablePadding = Ui.px(context, 12)
           setCompoundDrawablesRelativeWithIntrinsicBounds(Icon(context, "play", 34), null, null, null) }
     }

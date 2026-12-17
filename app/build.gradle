@@ -3,7 +3,7 @@ def signingKey = rootProject.file("signing/release.keystore")
 android {
   namespace 'com.starsyria.smarttv'
   compileSdk 34
-    defaultConfig { applicationId 'com.starsyria.smarttv'; minSdk 23; targetSdk 34; versionCode 15; versionName '2.4' }
+    defaultConfig { applicationId 'com.starsyria.smarttv'; minSdk 23; targetSdk 34; versionCode 16; versionName '2.5' }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
   kotlinOptions { jvmTarget = '17' }
   signingConfigs {

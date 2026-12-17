@@ -17,7 +17,8 @@ object Shelf {
     return items.groupBy { key(it) }.values.map { g ->
       val sorted = g.sortedBy { if (saver) height(it.name) else -height(it.name) }
       Queue.alts[sorted[0].url] = sorted.map { it.url }.distinct()
-      sorted[0]
+      val logo = sorted.firstOrNull { it.logo.isNotEmpty() }?.logo.orEmpty()
+      if (sorted[0].logo == logo) sorted[0] else sorted[0].copy(logo = logo)
     }
   }
 
@@ -30,12 +31,12 @@ object Shelf {
     prefs(c).edit().putString(shelf, JSONArray(items).toString()).apply()
 
   private fun json(i: Item) = JSONObject().put("name", i.name).put("group", i.group).put("url", i.url)
-    .put("type", i.type).put("alts", JSONArray(Queue.alts[i.url] ?: listOf(i.url)))
+    .put("type", i.type).put("logo", i.logo).put("alts", JSONArray(Queue.alts[i.url] ?: listOf(i.url)))
 
   fun list(c: Context, shelf: String) = raw(c, shelf).map { o ->
     val url = o.getString("url")
     o.optJSONArray("alts")?.let { a -> Queue.alts[url] = (0 until a.length()).map { a.getString(it) } }
-    Item(o.getString("name"), o.optString("group"), url, o.optInt("type"))
+    Item(o.getString("name"), o.optString("group"), url, o.optInt("type"), logo = o.optString("logo"))
   }
 
   fun recent(c: Context, i: Item) =
