@@ -19,6 +19,7 @@ class SiteActivity : Activity() {
   private lateinit var title: TextView
   private lateinit var playChip: TextView
   private var full: View? = null
+  private var fit: View? = null
   private var fullDone: WebChromeClient.CustomViewCallback? = null
   private var pending: String? = null
   private var lastSeen = ""
@@ -81,10 +82,13 @@ class SiteActivity : Activity() {
         full = view; fullDone = callback
         page.visibility = View.GONE
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> Screen.web(v, Screen.level(this@SiteActivity)) }
+        val button = Ui.chip(this@SiteActivity, "⛶ العرض") { Screen.next(this@SiteActivity); Screen.web(view, Screen.level(this@SiteActivity)) }
+        button.alpha = 0.55f
+        fit = button
+        root.addView(button, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL))
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-          View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        Screen.immersive(this@SiteActivity, true)
       }
       override fun onHideCustomView() = closeFull()
     }
@@ -136,8 +140,13 @@ class SiteActivity : Activity() {
     page.visibility = View.VISIBLE
     fullDone?.onCustomViewHidden()
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    @Suppress("DEPRECATION")
-    window.decorView.systemUiVisibility = 0
+    fit?.let { root.removeView(it) }
+    Screen.immersive(this, false)
+  }
+
+  override fun onWindowFocusChanged(focus: Boolean) {
+    super.onWindowFocusChanged(focus)
+    if (focus && full != null) Screen.immersive(this, true)
   }
 
   @Deprecated("Deprecated in Java")

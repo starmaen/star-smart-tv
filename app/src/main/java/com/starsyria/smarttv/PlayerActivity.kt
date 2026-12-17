@@ -58,11 +58,9 @@ class PlayerActivity : Activity() {
     add("الترجمة") { subtitleMenu() }
     add("ترجمة AI") { aiMenu() }
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
-    val modes = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT,
-      AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)
-    var mode = prefs.getInt("resize", 0)
-    view.resizeMode = modes[mode]
-    add("ملء الشاشة") { mode = (mode + 1) % modes.size; view.resizeMode = modes[mode] }
+    add("⛶ العرض") { Screen.next(this); scaleVideo() }
+    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    view.videoSurfaceView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scaleVideo() }
     add("تدوير") {
       requestedOrientation = if (resources.configuration.orientation == 2)
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -87,6 +85,12 @@ class PlayerActivity : Activity() {
     setContentView(root)
     select(intent.getIntExtra("index", 0))
     if (prefs.getBoolean("ai_auto", false) && Providers.ready(this).isNotEmpty()) enableAi()
+  }
+
+  private fun scaleVideo() {
+    val v = view.videoSurfaceView ?: return
+    if (v.width == 0 || v.height == 0) return
+    Screen.apply(v, Screen.level(this), view.width.toFloat() / v.width, view.height.toFloat() / v.height)
   }
 
   private fun styleCaption() {
@@ -250,8 +254,6 @@ class PlayerActivity : Activity() {
 
   override fun onWindowFocusChanged(focus: Boolean) {
     super.onWindowFocusChanged(focus)
-    @Suppress("DEPRECATION")
-    if (focus) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-      View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    if (focus) Screen.immersive(this, true)
   }
 }

@@ -127,7 +127,7 @@ class HomeActivity : Activity() {
       }
       1 -> choose("تشغيل الترجمة الذكية تلقائياً", "ai_auto", listOf("نعم", "لا"), listOf(true, false))
       2 -> pick("المشغل", listOf("أبعاد الصورة", "اتجاه الشاشة")) { n ->
-        if (n == 0) choose("الأبعاد", "resize", listOf("ملاءمة", "تكبير", "ملء"), listOf(0, 1, 2))
+        if (n == 0) choose("الأبعاد", "scale", Screen.levels, listOf(0, 1, 2, 3))
         else choose("الاتجاه", "landscape", listOf("تلقائي", "أفقي دائماً"), listOf(false, true))
       }
       3 -> ProviderMenu(this).show()
