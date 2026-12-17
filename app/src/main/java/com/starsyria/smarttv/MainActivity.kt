@@ -370,7 +370,8 @@ class MainActivity : Activity() {
     if (shelf != null) tabs.forEach { it.isSelected = false }
     list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, shown.map { it.name }) {
       override fun getView(i: Int, v: android.view.View?, p: android.view.ViewGroup) =
-        (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context); textSize = 15f; gravity = android.view.Gravity.CENTER_VERTICAL; Logos.bind(this, shown[i].logo)
+        (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context); textSize = 15f; gravity = android.view.Gravity.CENTER_VERTICAL; Logos.bind(this, shown[i].logo.ifEmpty {
+          if (shown[i].url.startsWith("ia:")) "https://archive.org/services/img/" + shown[i].url.drop(3) else "" })
           compoundDrawablePadding = Ui.px(context, 12)
           setCompoundDrawablesRelativeWithIntrinsicBounds(Icon(context, "play", 34), null, null, null) }
     }

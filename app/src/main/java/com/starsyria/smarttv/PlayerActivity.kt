@@ -38,6 +38,8 @@ class PlayerActivity : Activity() {
   private var position = 0L
   private var links = listOf<String>()
   private var link = 0
+  private var current = 0
+  private val sleep = Runnable { finish() }
   private val stalled = Runnable { if (player?.playbackState == Player.STATE_BUFFERING) failover() }
   private var request = 0
   private lateinit var caption: TextView
@@ -70,6 +72,16 @@ class PlayerActivity : Activity() {
       chip.text = saverLabel()
       player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setForceLowestBitrate(on).build() }
     })
+    add("⏮ السابق") { step(-1) }
+    add("التالي ⏭") { step(1) }
+    add("⏲ نوم") {
+      val minutes = listOf(15, 30, 60, 90, 0)
+      choose("إيقاف التشغيل بعد", arrayOf("15 دقيقة", "30 دقيقة", "ساعة", "ساعة ونصف", "إلغاء المؤقت")) { i ->
+        caption.removeCallbacks(sleep)
+        if (minutes[i] > 0) caption.postDelayed(sleep, minutes[i] * 60_000L)
+        Toast.makeText(this, if (minutes[i] > 0) "تم ضبط المؤقت" else "أُلغي المؤقت", Toast.LENGTH_SHORT).show()
+      }
+    }
     add("تدوير") {
       requestedOrientation = if (resources.configuration.orientation == 2)
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -171,6 +183,8 @@ class PlayerActivity : Activity() {
   private fun select(index: Int) {
     val item = Queue.items.getOrNull(index) ?: return finish()
     val id = ++request
+    savePosition()
+    current = index
     stream = null; subs = emptyList(); position = 0
     Shelf.recent(this, item)
     links = Queue.alts[item.url] ?: listOf(item.url); link = 0
@@ -205,7 +219,30 @@ class PlayerActivity : Activity() {
     return true
   }
 
-  private fun start(url: String) { stream = url; prepare() }
+  private fun step(by: Int) {
+    val n = Queue.items.size
+    if (n > 0) select((current + by + n) % n)
+  }
+
+  // الأفلام والمسلسلات تُستأنف من حيث توقفت (البث المباشر لا يُحفظ)
+  private fun savePosition() {
+    val p = player ?: return
+    val url = stream ?: return
+    if (p.isCurrentMediaItemLive || p.duration <= 0) return
+    val at = p.currentPosition
+    val e = prefs.edit()
+    if (at > p.duration - 60_000) e.remove("at:$url") else if (at > 60_000) e.putLong("at:$url", at)
+    e.apply()
+  }
+
+  private fun start(url: String) {
+    stream = url
+    if (position == 0L) {
+      position = prefs.getLong("at:$url", 0)
+      if (position > 0) Toast.makeText(this, "متابعة من حيث توقفت", Toast.LENGTH_SHORT).show()
+    }
+    prepare()
+  }
 
   private fun prepare() {
     val p = player ?: return
@@ -286,7 +323,13 @@ class PlayerActivity : Activity() {
     prepare()
   }
 
+  override fun onDestroy() {
+    caption.removeCallbacks(sleep)
+    super.onDestroy()
+  }
+
   override fun onStop() {
+    savePosition()
     caption.removeCallbacks(stalled)
     player?.let {
       if (it.mediaItemCount > 0) position = if (it.isCurrentMediaItemLive) 0 else it.currentPosition
