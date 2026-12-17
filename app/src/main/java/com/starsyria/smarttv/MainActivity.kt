@@ -15,6 +15,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
   private val freeList = "https://iptv-org.github.io/iptv/languages/ara.m3u"
+  private val smartList = "https://raw.githubusercontent.com/starmaen/star-smart-tv/main/smart/smart.m3u"
   private var all = listOf<Item>()
   private var shown = listOf<Item>()
   private var type = Playlist.LIVE
@@ -169,11 +170,11 @@ class MainActivity : Activity() {
 
   private fun packages() {
     val a = saved()
-    val names = listOf("المجانية") + (0 until a.length()).map { a.getJSONObject(it).getString("name") } + "✏️ تعديل الحالية"
+    val names = listOf("⭐ Smart (ثابتة)", "المجانية") + (0 until a.length()).map { a.getJSONObject(it).getString("name") } + "✏️ تعديل الحالية"
     AlertDialog.Builder(this).setTitle("الباقات")
       .setItems(names.toTypedArray()) { _, i ->
         if (i == names.size - 1) { editPackage(); return@setItems }
-        prefs.edit().putString("active", if (i == 0) freeList else a.getJSONObject(i - 1).getString("url")).apply()
+        prefs.edit().putString("active", if (i == 0) smartList else if (i == 1) freeList else a.getJSONObject(i - 2).getString("url")).apply()
         group = null; load(false)
       }
       .setPositiveButton("إضافة") { _, _ ->
@@ -185,7 +186,7 @@ class MainActivity : Activity() {
       }
       .setNeutralButton("تحديث") { _, _ -> load(true) }
       .setNegativeButton("حذف الحالية") { _, _ ->
-        val active = prefs.getString("active", freeList)
+        val active = prefs.getString("active", smartList)
         val kept = JSONArray()
         for (i in 0 until a.length()) if (a.getJSONObject(i).getString("url") != active) kept.put(a.get(i))
         prefs.edit().putString("packs", kept.toString()).remove("active").apply()
@@ -195,7 +196,7 @@ class MainActivity : Activity() {
 
   private fun editPackage() {
     val a = saved()
-    val active = prefs.getString("active", freeList)
+    val active = prefs.getString("active", smartList)
     val o = (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.getString("url") == active }
     if (o == null) { Toast.makeText(this, "اختر باقة أضفتها أولاً", Toast.LENGTH_SHORT).show(); return }
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
@@ -234,7 +235,7 @@ class MainActivity : Activity() {
   }
 
   private fun load(refresh: Boolean) {
-    val source = prefs.getString("active", freeList)!!
+    val source = prefs.getString("active", smartList)!!
     val id = ++request
     all = emptyList(); filter()
     status.text = "جارٍ التحميل…"
@@ -249,7 +250,14 @@ class MainActivity : Activity() {
             val text = Archive.get(source)
             if ("#EXTINF" !in text) error("الرابط ليس قائمة M3U")
             cache.writeText(text)
-          } catch (e: Exception) { if (!cache.exists()) throw e }
+          } catch (e: Exception) {
+            if (!cache.exists()) {
+              // نسخة مدمجة من Smart تعمل حتى لو تعذّر الوصول إلى GitHub
+              if (source != smartList) throw e
+              assets.open("smart.m3u").use { i -> cache.outputStream().use { i.copyTo(it) } }
+              cache.setLastModified(0)
+            }
+          }
         }
         items.addAll(Playlist.parse(cache))
       } catch (e: Throwable) { error = e.message }
