@@ -32,7 +32,8 @@ class PlayerActivity : Activity() {
   private var player: ExoPlayer? = null
   private lateinit var view: PlayerView
   private lateinit var drawer: ListView
-  private var stream: String? = null
+    private var stream: String? = null
+  private var referer = ""
   private var subs = listOf<Uri>()
   private var position = 0L
   private var request = 0
@@ -42,7 +43,8 @@ class PlayerActivity : Activity() {
   private val hideCaption = Runnable { caption.visibility = View.GONE }
 
   override fun onCreate(saved: Bundle?) {
-    super.onCreate(saved)
+        super.onCreate(saved)
+    referer = intent.getStringExtra("referer").orEmpty()
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
     view = PlayerView(this).apply { setShowSubtitleButton(true) }
@@ -212,7 +214,12 @@ class PlayerActivity : Activity() {
         DefaultAudioSink.Builder(context)
           .setAudioProcessors(arrayOf<AudioProcessor>(TeeAudioProcessor(translator))).build()
     }
-    val p = ExoPlayer.Builder(this, renderers).build()
+        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+      .setUserAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    if (referer.isNotBlank()) http.setDefaultRequestProperties(mapOf("Referer" to referer))
+    val p = ExoPlayer.Builder(this, renderers)
+      .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+      .build()
     player = p
     view.player = p
     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("ar").build()
