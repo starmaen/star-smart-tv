@@ -43,9 +43,10 @@ class MainActivity : Activity() {
       val c = Ui.chip(this, t) { type = i; group = null; filter() }
       tabs.add(c); bar.addView(c)
     }
-    bar.addView(Ui.chip(this, "▶ يوتيوب") {
+        bar.addView(Ui.chip(this, "▶ يوتيوب") {
       startActivity(Intent(this, YouTubeActivity::class.java).putExtra("q", youtubeQuery()))
     })
+    bar.addView(Ui.chip(this, "🎬 مواقع الأفلام") { sitesMenu() })
     groupChip = Ui.chip(this, "") { pickGroup() }
     bar.addView(groupChip)
     bar.addView(Ui.chip(this, "الباقات") { packages() })
@@ -229,6 +230,46 @@ class MainActivity : Activity() {
       items.map { it.group }.distinct().sorted()
     AlertDialog.Builder(this).setTitle("النوع أو المكتبة")
       .setItems(g.toTypedArray()) { _, i -> group = if (i == 0) null else g[i]; filter() }.show()
+  }
+
+    private fun sitesMenu() {
+    val items = Sites.list(this)
+    val names = items.map { it.optString("name") } + "➕ إضافة موقع"
+    AlertDialog.Builder(this).setTitle("مواقع الأفلام")
+      .setItems(names.toTypedArray()) { _, i ->
+        if (i < items.size) openSite(items[i]) else addSite()
+      }
+      .setNeutralButton("حذف موقع") { _, _ -> removeSite() }
+      .show()
+  }
+
+  private fun openSite(o: JSONObject) {
+    startActivity(Intent(this, SiteActivity::class.java)
+      .putExtra("name", o.optString("name"))
+      .putExtra("url", o.optString("url")))
+  }
+
+  private fun addSite() {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
+    fun field(h: String) = EditText(this).apply { hint = h; setSingleLine(); box.addView(this) }
+    val name = field("اسم الموقع (اختياري)")
+    val url = field("رابط الموقع (https://...)")
+    AlertDialog.Builder(this).setTitle("إضافة موقع").setView(box)
+      .setPositiveButton("حفظ") { _, _ ->
+        val u = url.text.toString().trim()
+        if (u.isEmpty()) return@setPositiveButton
+        openSite(Sites.add(this, u, name.text.toString()))
+      }.setNegativeButton("إلغاء", null).show()
+  }
+
+  private fun removeSite() {
+    val items = Sites.list(this)
+    if (items.isEmpty()) return
+    AlertDialog.Builder(this).setTitle("حذف موقع")
+      .setItems(items.map { it.optString("name") }.toTypedArray()) { _, i ->
+        val kept = items.toMutableList().also { it.removeAt(i) }
+        Sites.save(this, kept)
+      }.show()
   }
 
   private fun filter() {
