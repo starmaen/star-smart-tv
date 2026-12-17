@@ -38,6 +38,9 @@ class MainActivity : Activity() {
       val c = Ui.chip(this, t) { type = i; group = null; filter() }
       tabs.add(c); bar.addView(c)
     }
+    bar.addView(Ui.chip(this, "▶ يوتيوب") {
+      startActivity(Intent(this, YouTubeActivity::class.java).putExtra("q", search.text.toString()))
+    })
     groupChip = Ui.chip(this, "") { pickGroup() }
     bar.addView(groupChip)
     bar.addView(Ui.chip(this, "الباقات") { packages() })

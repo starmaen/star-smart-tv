@@ -14,5 +14,7 @@
     </activity>
     <activity android:name=".PlayerActivity"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
+    <activity android:name=".YouTubeActivity"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
   </application>
 </manifest>
