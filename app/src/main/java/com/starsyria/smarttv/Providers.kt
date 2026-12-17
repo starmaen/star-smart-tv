@@ -24,7 +24,7 @@ object Providers {
     val raw = p.getString("providers", null)
     val old = p.getString("gkey", "") ?: ""
     val a = JSONArray(raw ?: "[]")
-    val out = (0 until a.length()).map { a.getJSONObject(it) }
+    val out = (0 until a.length()).map { a.getJSONObject(it) }.toMutableList()
     // ترحيل الإصدارات القديمة: Gemini هو المزوّد المثبّت الوحيد
     for (o in out) {
       if (o.optString("type") == "gemini") {
