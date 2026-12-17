@@ -47,6 +47,7 @@ class PlayerActivity : Activity() {
     referer = intent.getStringExtra("referer").orEmpty()
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+    if (prefs.getBoolean("landscape", false)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     view = PlayerView(this).apply { setShowSubtitleButton(true) }
     val bar = LinearLayout(this)
     fun add(label: String, action: () -> Unit) = bar.addView(Ui.chip(this, label) { action() })
@@ -59,7 +60,8 @@ class PlayerActivity : Activity() {
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
     val modes = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT,
       AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)
-    var mode = 0
+    var mode = prefs.getInt("resize", 0)
+    view.resizeMode = modes[mode]
     add("ملء الشاشة") { mode = (mode + 1) % modes.size; view.resizeMode = modes[mode] }
     add("تدوير") {
       requestedOrientation = if (resources.configuration.orientation == 2)
@@ -68,7 +70,7 @@ class PlayerActivity : Activity() {
     val scroll = HorizontalScrollView(this).apply { addView(bar) }
     view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { scroll.visibility = it })
 
-    drawer = ListView(this).apply { setBackgroundColor(0xDD0D2F5C.toInt()); visibility = View.GONE }
+    drawer = ListView(this).apply { setBackgroundColor(0xEE0B0704.toInt()); visibility = View.GONE }
     drawer.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, Queue.items.map { it.name })
     drawer.setOnItemClickListener { _, _, i, _ -> drawer.visibility = View.GONE; select(i) }
 
@@ -84,6 +86,7 @@ class PlayerActivity : Activity() {
     styleCaption()
     setContentView(root)
     select(intent.getIntExtra("index", 0))
+    if (prefs.getBoolean("ai_auto", false) && Providers.ready(this).isNotEmpty()) enableAi()
   }
 
   private fun styleCaption() {
@@ -222,7 +225,7 @@ class PlayerActivity : Activity() {
       .build()
     player = p
     view.player = p
-    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("ar").build()
+    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage(prefs.getString("sublang", "ar")).build()
     p.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) {
         Toast.makeText(this@PlayerActivity, "تعذّر التشغيل: ${error.errorCodeName}", Toast.LENGTH_LONG).show()

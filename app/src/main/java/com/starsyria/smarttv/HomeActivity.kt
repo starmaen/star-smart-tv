@@ -1,0 +1,166 @@
+package com.starsyria.smarttv
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.graphics.*
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+
+/** الشاشة الرئيسية: كل مربع يفتح وظيفة حقيقية في التطبيق */
+class HomeActivity : Activity() {
+  private val orange = 0xFFFF9F1C.toInt()
+  private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+  private fun dp(v: Int) = Ui.px(this, v)
+
+  override fun onCreate(saved: Bundle?) {
+    super.onCreate(saved)
+    Sites.seed(this)
+    window.statusBarColor = Color.BLACK
+    window.navigationBarColor = Color.BLACK
+    val page = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_RTL
+      setPadding(dp(10), dp(8), dp(10), dp(16))
+    }
+    val head = FrameLayout(this)
+    head.addView(Header(this), FrameLayout.LayoutParams(-1, dp(170)))
+    head.addView(Ui.chip(this, "☰") { settings() }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+    page.addView(head)
+    fun row(vararg tiles: View) = LinearLayout(this).also { r ->
+      tiles.forEach { r.addView(it, LinearLayout.LayoutParams(0, dp(128), 1f).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }) }
+      page.addView(r)
+    }
+    row(tile("📡", "قنوات مباشرة", "رياضة · أخبار · أطفال") { browse(Playlist.LIVE) })
+    row(tile("🎬", "أفلام", "عربية وأجنبية") { browse(Playlist.MOVIE) },
+      tile("🎞", "مسلسلات", "حسب القسم والنوع") { browse(Playlist.SERIES) })
+    row(tile("▶", "يوتيوب", "تصنيفات وبحث") { youtube() },
+      tile("🌐", "المواقع", "رياضة · أخبار · فن") { siteCats() })
+    row(tile("📦", "الباقات", "إضافة وتعديل وتحديث") { browse(Playlist.LIVE, "packages") })
+    setContentView(ScrollView(this).apply {
+      background = Ui.background(); fitsSystemWindows = true; addView(page)
+    })
+  }
+
+  private fun tile(icon: String, title: String, sub: String, go: () -> Unit) = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+    background = Ui.glass(context); isFocusable = true; isClickable = true
+    setOnClickListener { go() }
+    listOf(Triple(icon, 34f, orange), Triple(title, 18f, orange), Triple(sub, 12f, 0xAAFFFFFF.toInt())).forEach { (t, size, color) ->
+      // حالة المربع (ضغط/تركيز) تغيّر الخلفية فقط فيبقى النص واضحاً
+      addView(TextView(context).apply { text = t; textSize = size; setTextColor(color); gravity = Gravity.CENTER })
+    }
+  }
+
+  private fun browse(type: Int, action: String = "") = startActivity(
+    Intent(this, MainActivity::class.java).putExtra("type", type).putExtra("action", action))
+
+  private fun pick(title: String, names: List<String>, done: (Int) -> Unit) {
+    AlertDialog.Builder(this).setTitle(title).setItems(names.toTypedArray()) { _, i -> done(i) }.show()
+  }
+
+  private fun ask(title: String, hints: List<String>, values: List<String>, done: (List<String>) -> Unit) {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
+    val fields = hints.mapIndexed { i, h -> EditText(this).apply { hint = h; setSingleLine(); setText(values[i]); box.addView(this) } }
+    AlertDialog.Builder(this).setTitle(title).setView(box)
+      .setPositiveButton("موافق") { _, _ -> done(fields.map { it.text.toString().trim() }) }
+      .setNegativeButton("إلغاء", null).show()
+  }
+
+  private fun youtube() {
+    val q = listOf("أفلام عربية كاملة", "أفلام أجنبية مترجمة", "مسلسلات عربية", "ملخص مباريات", "أخبار مباشر", "وثائقي عربي", "برامج أطفال")
+    pick("يوتيوب", listOf("🔍 بحث") + q) { i ->
+      fun open(s: String) = startActivity(Intent(this, YouTubeActivity::class.java).putExtra("q", s))
+      if (i == 0) ask("بحث في يوتيوب", listOf("اكتب هنا"), listOf("")) { open(it[0]) } else open(q[i - 1])
+    }
+  }
+
+  private fun siteCats() = pick("تصنيفات المواقع", Sites.CATS) { sites(Sites.CATS[it]) }
+
+  private fun sites(cat: String) {
+    val items = Sites.list(this).filter { Sites.cat(it) == cat }
+    pick(cat, items.map { it.optString("name") } + "➕ إضافة موقع") { i ->
+      if (i == items.size) editSite(cat, null) else {
+        val o = items[i]
+        pick(o.optString("name"), listOf("فتح", "تعديل", "حذف")) { n ->
+          when (n) {
+            0 -> startActivity(Intent(this, SiteActivity::class.java)
+              .putExtra("name", o.optString("name")).putExtra("url", o.optString("url")))
+            1 -> editSite(cat, o.optString("url"))
+            else -> { Sites.save(this, Sites.list(this).filter { it.optString("url") != o.optString("url") }); sites(cat) }
+          }
+        }
+      }
+    }
+  }
+
+  private fun editSite(cat: String, old: String?) {
+    val o = Sites.list(this).firstOrNull { it.optString("url") == old }
+    ask(if (o == null) "إضافة موقع" else "تعديل موقع", listOf("الاسم", "الرابط"),
+      listOf(o?.optString("name").orEmpty(), old.orEmpty())) { (name, url) ->
+      if (url.isEmpty()) return@ask
+      if (old != null) Sites.save(this, Sites.list(this).filter { it.optString("url") != old })
+      Sites.add(this, url, name, cat); sites(cat)
+    }
+  }
+
+  private fun choose(title: String, key: String, names: List<String>, values: List<Any>) = pick(title, names) { i ->
+    val e = prefs.edit()
+    when (val v = values[i]) { is Int -> e.putInt(key, v); is Boolean -> e.putBoolean(key, v); else -> e.putString(key, v.toString()) }
+    e.apply()
+    Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show()
+  }
+
+  private fun settings() = pick("الإعدادات",
+    listOf("الترجمة", "الترجمة بالذكاء", "إعدادات المشغل", "مزوّدو الذكاء", "الباقات", "حول")) { i ->
+    when (i) {
+      0 -> pick("الترجمة", listOf("لغة الترجمة المفضلة", "حجم نص الترجمة الذكية", "لونه", "موقعه")) { n ->
+        when (n) {
+          0 -> choose("اللغة", "sublang", listOf("العربية", "الإنكليزية", "الفرنسية", "التركية"), listOf("ar", "en", "fr", "tr"))
+          1 -> choose("الحجم", "size", listOf("صغير", "متوسط", "كبير", "كبير جداً"), listOf(15, 20, 26, 34))
+          2 -> choose("اللون", "color", listOf("أبيض", "أصفر", "أخضر", "سماوي"),
+            listOf(-1, 0xFFFFEB3B.toInt(), 0xFF69F0AE.toInt(), 0xFF40C4FF.toInt()))
+          else -> choose("الموقع", "pos", listOf("أسفل", "وسط", "أعلى"), listOf(0, 1, 2))
+        }
+      }
+      1 -> choose("تشغيل الترجمة الذكية تلقائياً", "ai_auto", listOf("نعم", "لا"), listOf(true, false))
+      2 -> pick("المشغل", listOf("أبعاد الصورة", "اتجاه الشاشة")) { n ->
+        if (n == 0) choose("الأبعاد", "resize", listOf("ملاءمة", "تكبير", "ملء"), listOf(0, 1, 2))
+        else choose("الاتجاه", "landscape", listOf("تلقائي", "أفقي دائماً"), listOf(false, true))
+      }
+      3 -> ProviderMenu(this).show()
+      4 -> browse(Playlist.LIVE, "packages")
+      else -> AlertDialog.Builder(this).setTitle("Star Smart TV").setMessage("Star Syria\nstarsyria2500@gmail.com").show()
+    }
+  }
+}
+
+/** نجمة في الوسط واسم التطبيق حولها على شكل نصف دائرة */
+private class Header(c: Context) : View(c) {
+  private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    color = 0xFFFF9F1C.toInt(); textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+  }
+  override fun onDraw(canvas: Canvas) {
+    val d = resources.displayMetrics.density
+    val x = width / 2f
+    val y = 112 * d
+    p.textSize = 26 * d; p.letterSpacing = 0.12f
+    val arc = Path().apply { addArc(RectF(x - 76 * d, y - 76 * d, x + 76 * d, y + 76 * d), 180f, 180f) }
+    canvas.drawTextOnPath("STAR SMART TV", arc, 0f, 0f, p)
+    val star = Path()
+    for (i in 0 until 10) {
+      val r = (if (i % 2 == 0) 46 else 20) * d
+      val a = Math.toRadians(-90.0 + i * 36)
+      val px = x + r * Math.cos(a).toFloat()
+      val py = y + r * Math.sin(a).toFloat()
+      if (i == 0) star.moveTo(px, py) else star.lineTo(px, py)
+    }
+    star.close()
+    p.setShadowLayer(18 * d, 0f, 0f, p.color)
+    canvas.drawPath(star, p)
+    p.clearShadowLayer()
+  }
+  init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+}

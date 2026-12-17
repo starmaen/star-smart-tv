@@ -17,15 +17,29 @@ object Sites {
   fun save(c: Context, items: List<JSONObject>) =
     prefs(c).edit().putString("sites", JSONArray(items).toString()).apply()
 
-  fun add(c: Context, url: String, name: String): JSONObject {
+  fun add(c: Context, url: String, name: String, cat: String = CATS.last()): JSONObject {
     val u = normalize(url)
     val title = name.trim().ifEmpty { host(u) }
-    val o = JSONObject().put("name", title).put("url", u)
+    val o = JSONObject().put("name", title).put("url", u).put("cat", cat)
     val items = list(c).toMutableList()
     items.removeAll { it.optString("url") == u }
     items.add(o)
     save(c, items)
     return o
+  }
+
+  val CATS = listOf("رياضية", "أخبار", "منوعة", "فنية", "أفلام ومسلسلات")
+  fun cat(o: JSONObject): String = o.optString("cat").ifEmpty { CATS.last() }
+
+  /** مواقع رسمية أولية، تُضاف مرة واحدة ويمكن حذفها */
+  fun seed(c: Context) {
+    if (prefs(c).getBoolean("seeded", false)) return
+    listOf(Triple("beIN Sports", "beinsports.com", 0), Triple("FIFA+", "plus.fifa.com", 0),
+      Triple("الجزيرة", "aljazeera.net", 1), Triple("BBC عربي", "bbc.com/arabic", 1),
+      Triple("TED بالعربية", "ted.com/talks?language=ar", 2), Triple("Google Arts", "artsandculture.google.com", 3),
+      Triple("أرشيف الأفلام", "archive.org/details/movies", 4))
+      .forEach { add(c, it.second, it.first, CATS[it.third]) }
+    prefs(c).edit().putBoolean("seeded", true).apply()
   }
 
   fun normalize(url: String): String {

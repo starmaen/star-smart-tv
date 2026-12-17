@@ -39,7 +39,8 @@ class MainActivity : Activity() {
 
   override fun onCreate(saved: Bundle?) {
     super.onCreate(saved)
-    window.statusBarColor = 0xFF1B4F8F.toInt()
+    window.statusBarColor = 0xFF000000.toInt()
+    type = intent.getIntExtra("type", Playlist.LIVE)
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; background = Ui.background()
     }
@@ -90,7 +91,7 @@ class MainActivity : Activity() {
       override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
     })
     status = TextView(this).apply { setTextColor(-1); setPadding(32, 12, 32, 4) }
-    list = ListView(this).apply { divider = null }
+    list = ListView(this).apply { divider = null; dividerHeight = Ui.px(context, 6); setPadding(16, 0, 16, 0) }
     list.setOnItemClickListener { _, _, i, _ -> open(i) }
     root.addView(scroll)
     root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16, 4, 16, 0) })
@@ -100,6 +101,7 @@ class MainActivity : Activity() {
     setContentView(root)
     load(false)
     intent.data?.let { if (saved == null) importFile(it) }
+    if (saved == null && intent.getStringExtra("action") == "packages") packages()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -156,9 +158,10 @@ class MainActivity : Activity() {
 
   private fun packages() {
     val a = saved()
-    val names = listOf("المجانية") + (0 until a.length()).map { a.getJSONObject(it).getString("name") }
+    val names = listOf("المجانية") + (0 until a.length()).map { a.getJSONObject(it).getString("name") } + "✏️ تعديل الحالية"
     AlertDialog.Builder(this).setTitle("الباقات")
       .setItems(names.toTypedArray()) { _, i ->
+        if (i == names.size - 1) { editPackage(); return@setItems }
         prefs.edit().putString("active", if (i == 0) freeList else a.getJSONObject(i - 1).getString("url")).apply()
         group = null; load(false)
       }
@@ -177,6 +180,25 @@ class MainActivity : Activity() {
         prefs.edit().putString("packs", kept.toString()).remove("active").apply()
         load(false)
       }.show()
+  }
+
+  private fun editPackage() {
+    val a = saved()
+    val active = prefs.getString("active", freeList)
+    val o = (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.getString("url") == active }
+    if (o == null) { Toast.makeText(this, "اختر باقة أضفتها أولاً", Toast.LENGTH_SHORT).show(); return }
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
+    fun field(v: String) = EditText(this).apply { setText(v); setSingleLine(); box.addView(this) }
+    val name = field(o.getString("name"))
+    val url = field(o.getString("url"))
+    AlertDialog.Builder(this).setTitle("تعديل الباقة").setView(box)
+      .setPositiveButton("حفظ") { _, _ ->
+        val u = url.text.toString().trim()
+        if (u.isEmpty()) return@setPositiveButton
+        o.put("name", name.text.toString().trim()).put("url", u)
+        prefs.edit().putString("packs", a.toString()).putString("active", u).apply()
+        group = null; load(true)
+      }.setNegativeButton("إلغاء", null).show()
   }
 
   private fun addPackage() {
@@ -302,7 +324,10 @@ class MainActivity : Activity() {
         (group == null || it.group == group || it.library == group) &&
         it.name.contains(q, true)
     }
-    list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.name })
+    list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, shown.map { it.name }) {
+      override fun getView(i: Int, v: android.view.View?, p: android.view.ViewGroup) =
+        (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context) }
+    }
     status.text = if (shown.isEmpty()) "لا يوجد محتوى هنا. أضف باقة أو جرّب زر يوتيوب" else "${shown.size} عنصر"
   }
 }
