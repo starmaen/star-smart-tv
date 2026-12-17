@@ -117,6 +117,7 @@ class HomeActivity : Activity() {
   private fun choose(title: String, key: String, names: List<String>, values: List<Any>) = pick(title, names) { i ->
     val e = prefs.edit()
     when (val v = values[i]) { is Int -> e.putInt(key, v); is Boolean -> e.putBoolean(key, v); else -> e.putString(key, v.toString()) }
+    if (key == "scale") e.remove("scale_p").remove("scale_l")
     e.apply()
     Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show()
   }

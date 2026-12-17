@@ -58,9 +58,8 @@ class PlayerActivity : Activity() {
     add("الترجمة") { subtitleMenu() }
     add("ترجمة AI") { aiMenu() }
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
-    add("⛶ العرض") { Screen.next(this); scaleVideo() }
-    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-    view.videoSurfaceView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scaleVideo() }
+    add("⛶ العرض") { nextLevel() }
+    applyLevel()
     add("تدوير") {
       requestedOrientation = if (resources.configuration.orientation == 2)
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -87,10 +86,30 @@ class PlayerActivity : Activity() {
     if (prefs.getBoolean("ai_auto", false) && Providers.ready(this).isNotEmpty()) enableAi()
   }
 
-  private fun scaleVideo() {
-    val v = view.videoSurfaceView ?: return
-    if (v.width == 0 || v.height == 0) return
-    Screen.apply(v, Screen.level(this), view.width.toFloat() / v.width, view.height.toFloat() / v.height)
+  // مستوى مستقل لكل وضع، ويُطبَّق على إطار الفيديو الحقيقي عبر أوضاع المشغل الأصلية
+  private fun sideways() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+  private fun key() = if (sideways()) "scale_l" else "scale_p"
+  private fun level(): Int {
+    val general = prefs.getInt("scale", if (sideways()) 2 else 0)
+    return when (prefs.getInt(key(), general)) { 0 -> 0; 3 -> 2; else -> 1 }
+  }
+
+  private fun applyLevel() {
+    view.resizeMode = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT,
+      AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)[level()]
+  }
+
+  private fun nextLevel() {
+    val n = (level() + 1) % 3
+    prefs.edit().putInt(key(), listOf(0, 2, 3)[n]).apply()
+    applyLevel()
+    Toast.makeText(this, listOf("ملائم (الأصلي)", "ملء الشاشة (قص الأطراف)", "تمديد كامل")[n], Toast.LENGTH_SHORT).show()
+  }
+
+  override fun onConfigurationChanged(config: android.content.res.Configuration) {
+    super.onConfigurationChanged(config)
+    applyLevel()
+    Screen.immersive(this, true)
   }
 
   private fun styleCaption() {
