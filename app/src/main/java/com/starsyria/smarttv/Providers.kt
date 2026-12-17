@@ -7,38 +7,102 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** مزوّدو الترجمة: gemini أو whisper (تفريغ ثم ترجمة) أو chat (صوت مباشر، صيغة OpenAI) */
+/** مزوّدو الترجمة: Gemini مثبّت، وأي مزوّد آخر يُضاف بالاسم والمفتاح والعنوان */
 object Providers {
+  const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+  const val GEMINI_MODEL = "gemini-2.5-flash"
   private const val PROMPT = "ترجم إلى العربية. أعد الترجمة فقط دون شرح. إن لم يوجد كلام فأعد رداً فارغاً."
   private fun prefs(c: Context) = c.getSharedPreferences("app", Context.MODE_PRIVATE)
 
+  private fun newGemini(c: Context, key: String, model: String) = JSONObject()
+    .put("name", "Gemini").put("type", "gemini").put("base", GEMINI_BASE)
+    .put("model", model.ifBlank { GEMINI_MODEL }).put("key", key)
+    .put("on", true).put("builtin", true).put("status", "")
+
   fun list(c: Context): List<JSONObject> {
     val p = prefs(c)
-    var raw = p.getString("providers", null)
-    val old = p.getString("gkey", "")!!
-    if (raw == null && old.isNotEmpty()) raw = JSONArray().put(JSONObject().put("name", "Gemini")
-      .put("type", "gemini").put("base", "https://generativelanguage.googleapis.com/v1beta")
-      .put("model", p.getString("gmodel", "gemini-3.8-flash")).put("key", old).put("on", true)).toString()
+    val raw = p.getString("providers", null)
+    val old = p.getString("gkey", "") ?: ""
     val a = JSONArray(raw ?: "[]")
-    return (0 until a.length()).map { a.getJSONObject(it) }
+    val out = (0 until a.length()).map { a.getJSONObject(it) }
+    // ترحيل الإصدارات القديمة: Gemini هو المزوّد المثبّت الوحيد
+    for (o in out) {
+      if (o.optString("type") == "gemini") {
+        o.put("builtin", true)
+        if (o.optString("model").isBlank() || o.optString("model") == "gemini-3.8-flash") o.put("model", GEMINI_MODEL)
+        if (o.optString("base").isBlank()) o.put("base", GEMINI_BASE)
+      }
+    }
+    if (out.none { it.optBoolean("builtin") }) {
+      out.add(0, newGemini(c, old, p.getString("gmodel", GEMINI_MODEL) ?: GEMINI_MODEL))
+    }
+    return out
   }
 
   fun save(c: Context, items: List<JSONObject>) =
     prefs(c).edit().putString("providers", JSONArray(items).toString()).remove("gkey").apply()
 
-  private fun post(url: String, type: String, body: ByteArray, header: Pair<String, String>): JSONObject {
+  private fun errorFor(code: Int, body: String): String {
+    val detail = body.replace(Regex("\\s+"), " ").trim().take(160)
+    val base = when (code) {
+      429 -> "تجاوزت حد الاستخدام"
+      401, 403 -> "المفتاح مرفوض"
+      404 -> "العنوان أو النموذج غير صحيح"
+      else -> "HTTP $code"
+    }
+    return if (detail.isEmpty()) base else "$base: $detail"
+  }
+
+  private fun checkHttps(url: String) {
     if (!url.startsWith("https://")) error("العنوان يجب أن يبدأ بـ https")
+  }
+
+  private fun post(url: String, type: String, body: ByteArray, header: Pair<String, String>): JSONObject {
+    checkHttps(url)
     val c = URL(url).openConnection() as HttpURLConnection
-    c.connectTimeout = 15000; c.readTimeout = 30000; c.doOutput = true
+    c.connectTimeout = 15000; c.readTimeout = 45000; c.doOutput = true
     c.instanceFollowRedirects = false
     c.setRequestProperty("Content-Type", type)
-    c.setRequestProperty(header.first, header.second)
+    if (header.second.isNotEmpty()) c.setRequestProperty(header.first, header.second)
     c.outputStream.use { it.write(body) }
     val code = c.responseCode
-    if (code != 200) error(when (code) {
-      429 -> "تجاوزت حد الاستخدام"; 401, 403 -> "المفتاح مرفوض"; 404 -> "العنوان أو النموذج غير صحيح"
-      else -> "HTTP $code" })
-    return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+    if (code != 200) {
+      val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() }.getOrDefault("")
+      c.disconnect()
+      error(errorFor(code, msg))
+    }
+    val text = c.inputStream.bufferedReader().use { it.readText() }
+    c.disconnect()
+    return JSONObject(text)
+  }
+
+  /** جلب كل النماذج المتاحة داخل المنصة لاختيار واحد منها */
+  fun models(p: JSONObject): List<String> {
+    val base = p.getString("base").trimEnd('/')
+    checkHttps("$base/models")
+    val gemini = p.getString("type") == "gemini"
+    val c = URL("$base/models").openConnection() as HttpURLConnection
+    c.connectTimeout = 15000; c.readTimeout = 30000; c.instanceFollowRedirects = false
+    if (gemini) c.setRequestProperty("x-goog-api-key", p.getString("key"))
+    else if (p.getString("key").isNotEmpty()) c.setRequestProperty("Authorization", "Bearer ${p.getString("key")}")
+    val code = c.responseCode
+    if (code != 200) {
+      val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() }.getOrDefault("")
+      c.disconnect()
+      error(errorFor(code, msg))
+    }
+    val text = c.inputStream.bufferedReader().use { it.readText() }
+    c.disconnect()
+    val json = JSONObject(text)
+    val arr = if (gemini) json.optJSONArray("models") else json.optJSONArray("data") ?: json.optJSONArray("models")
+    val out = ArrayList<String>()
+    if (arr != null) for (i in 0 until arr.length()) {
+      val o = arr.getJSONObject(i)
+      val id = if (gemini) o.optString("name").removePrefix("models/")
+        else o.optString("id").ifEmpty { o.optString("name") }
+      if (id.isNotEmpty()) out.add(id)
+    }
+    return out.distinct()
   }
 
   private fun chat(p: JSONObject, content: Any): String {
@@ -81,10 +145,20 @@ object Providers {
     }
   }
 
-  /** يجرب المزوّدين المشغّلين بالترتيب حتى ينجح أحدهم */
+  /** المزوّدون المشغّلون والجاهزون للترجمة، الأساسي أولاً ثم من نجح فحصه */
+  fun ready(c: Context): List<JSONObject> = list(c).filter {
+    it.optBoolean("on") && (it.optString("type") != "gemini" || it.optString("key").isNotEmpty())
+  }
+
+  /** يجرّب المزوّدين المشغّلين بالترتيب حتى ينجح أحدهم */
   fun translateAny(c: Context, wav: ByteArray): String {
+    val all = ready(c)
+    if (all.isEmpty()) error("أضف مفتاح Gemini أو مزوّداً آخر من قائمة المزوّدين")
+    val ordered = listOf(all.first()) + all.drop(1).sortedBy {
+      when (it.optString("status")) { "ok" -> 0; "fail" -> 2; else -> 1 }
+    }
     var last = "لا يوجد مزوّد مشغّل"
-    for (p in list(c).filter { it.optBoolean("on") }) {
+    for (p in ordered) {
       try { return translate(p, wav) } catch (e: Exception) { last = "${p.optString("name")}: ${e.message}" }
     }
     error(last)

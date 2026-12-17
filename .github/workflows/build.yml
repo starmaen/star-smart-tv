@@ -9,8 +9,21 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
-      - uses: actions/cache@v4
-        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - name: Restore signing key
+        uses: actions/cache@v4
+        with:
+          path: app/release.jks
+          key: release-keystore-v1
+      - name: Create signing key once
+        run: |
+          if [ ! -f app/release.jks ]; then
+            keytool -genkeypair -v -keystore app/release.jks -storepass starsmarttv -keypass starsmarttv \
+              -alias star -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Star Smart TV, O=Star Syria, C=SY"
+          fi
+      - run: gradle assembleRelease
+      - uses: actions/upload-artifact@v4
+        with: { name: star-smart-tv-release, path: app/build/outputs/apk/release/*.apk }
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
-        with: { name: star-smart-tv, path: app/build/outputs/apk/debug/*.apk }
+        with: { name: star-smart-tv-debug, path: app/build/outputs/apk/debug/*.apk }

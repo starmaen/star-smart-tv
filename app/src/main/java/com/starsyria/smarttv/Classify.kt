@@ -6,17 +6,19 @@ object Classify {
   private fun r(p: String) = Regex(p, RegexOption.IGNORE_CASE)
   val genres = listOf(
     "أكشن" to r("أكشن|اكشن|action"), "دراما" to r("دراما|drama"),
-    "كوميديا" to r("كوميدي|comedy"), "رعب" to r("رعب|horror"),
+    "كوميديا" to r("كوميدي|كوميديا|comedy"), "رعب" to r("رعب|horror"),
     "عائلي" to r("عائلي|عائلة|family"), "رسوم متحركة" to r("رسوم|كرتون|انمي|أنمي|animation|cartoon|anime|kids"),
     "كاوبوي" to r("غربي|كاوبوي|western"), "خيال علمي" to r("خيال|sci-?fi|science fiction|fantasy"),
     "جريمة وغموض" to r("جريمة|غموض|إثارة|اثارة|crime|mystery|thriller|noir"),
     "مغامرة" to r("مغامر|adventure"), "حرب" to r("حرب|حروب|\\bwar\\b"),
-    "رومانسي" to r("رومانس|romance"), "وثائقي" to r("وثائقي|documentary"), "تاريخي" to r("تاريخ|history"))
+    "رومانسي" to r("رومانس|رومانسي|romance"), "وثائقي" to r("وثائقي|documentary"), "تاريخي" to r("تاريخ|history"))
 
-  private val translated = r("مترجم|subbed|\\bsub\\b")
+  private val translated = r("مترجم|مترجمة|subbed|\\bsub\\b")
   private val arabic = r("عربي|عربية|arab|\\bar\\b|مصر|egypt|سوري|خليج|لبنان|مغرب")
 
   fun section(i: Item) = when {
+    i.library == Archive.ARABIC -> 1
+    i.library == Archive.TRANSLATED -> 2
     i.url.startsWith("ia:") -> 3
     translated.containsMatchIn("${i.group} ${i.name}") -> 2
     arabic.containsMatchIn(i.group) -> 1

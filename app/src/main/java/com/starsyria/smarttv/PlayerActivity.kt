@@ -106,7 +106,7 @@ class PlayerActivity : Activity() {
 
   private fun aiMenu() {
     val toggle = if (translator.enabled) "إيقاف الترجمة" else "تشغيل الترجمة"
-    choose("ترجمة AI", arrayOf(toggle, "المزوّدون", "حجم النص", "لون النص", "موقع النص")) { i ->
+    choose("ترجمة AI", arrayOf(toggle, "المزوّدون (فحص واختيار)", "حجم النص", "لون النص", "موقع النص")) { i ->
       when (i) {
         0 -> if (translator.enabled) { translator.enabled = false; showCaption("") } else enableAi()
         1 -> ProviderMenu(this).show()
@@ -121,7 +121,7 @@ class PlayerActivity : Activity() {
   }
 
   private fun enableAi() {
-    if (Providers.list(this).none { it.optBoolean("on") }) { ProviderMenu(this).show(); return }
+    if (Providers.ready(this).isEmpty()) { ProviderMenu(this).show(); return }
     translator.enabled = true
     showCaption("الترجمة تعمل… يظهر النص بعد عدة ثوانٍ")
   }
