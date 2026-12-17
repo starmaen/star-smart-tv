@@ -12,7 +12,6 @@ import android.widget.*
 
 /** الشاشة الرئيسية: كل مربع يفتح وظيفة حقيقية في التطبيق */
 class HomeActivity : Activity() {
-  private val orange = 0xFFFF9F1C.toInt()
   private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
   private fun dp(v: Int) = Ui.px(this, v)
 
@@ -26,32 +25,41 @@ class HomeActivity : Activity() {
       setPadding(dp(10), dp(8), dp(10), dp(16))
     }
     val head = FrameLayout(this)
-    head.addView(Header(this), FrameLayout.LayoutParams(-1, dp(170)))
+    head.addView(Header(this), FrameLayout.LayoutParams(-1, dp(176)))
     head.addView(Ui.chip(this, "☰") { settings() }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
     page.addView(head)
-    fun row(vararg tiles: View) = LinearLayout(this).also { r ->
-      tiles.forEach { r.addView(it, LinearLayout.LayoutParams(0, dp(128), 1f).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) }) }
+    fun row(height: Int, vararg tiles: View) = LinearLayout(this).also { r ->
+      tiles.forEach { r.addView(it, LinearLayout.LayoutParams(0, dp(height), 1f).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }) }
       page.addView(r)
     }
-    row(tile("📡", "قنوات مباشرة", "رياضة · أخبار · أطفال") { browse(Playlist.LIVE) })
-    row(tile("🎬", "أفلام", "عربية وأجنبية") { browse(Playlist.MOVIE) },
-      tile("🎞", "مسلسلات", "حسب القسم والنوع") { browse(Playlist.SERIES) })
-    row(tile("▶", "يوتيوب", "تصنيفات وبحث") { youtube() },
-      tile("🌐", "المواقع", "رياضة · أخبار · فن") { siteCats() })
-    row(tile("📦", "الباقات", "إضافة وتعديل وتحديث") { browse(Playlist.LIVE, "packages") })
+    row(150, tile("live", "قنوات مباشرة", "رياضة · أخبار · أطفال", 68) { browse(Playlist.LIVE) })
+    row(140, tile("movie", "أفلام", "عربية وأجنبية") { browse(Playlist.MOVIE) },
+      tile("series", "مسلسلات", "حسب القسم والنوع") { browse(Playlist.SERIES) })
+    row(140, tile("youtube", "يوتيوب", "تصنيفات وبحث") { youtube() },
+      tile("web", "المواقع", "رياضة · أخبار · فن") { siteCats() })
+    row(96, tile("pack", "الباقات", "إضافة وتعديل وتحديث", 44) { browse(Playlist.LIVE, "packages") })
     setContentView(ScrollView(this).apply {
       background = Ui.background(); fitsSystemWindows = true; addView(page)
     })
   }
 
-  private fun tile(icon: String, title: String, sub: String, go: () -> Unit) = LinearLayout(this).apply {
-    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+  private fun tile(icon: String, title: String, sub: String, size: Int = 56, go: () -> Unit) = LinearLayout(this).apply {
+    val wide = size != 56
+    orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+    gravity = Gravity.CENTER
     background = Ui.glass(context); isFocusable = true; isClickable = true
     setOnClickListener { go() }
-    listOf(Triple(icon, 34f, orange), Triple(title, 18f, orange), Triple(sub, 12f, 0xAAFFFFFF.toInt())).forEach { (t, size, color) ->
-      // حالة المربع (ضغط/تركيز) تغيّر الخلفية فقط فيبقى النص واضحاً
-      addView(TextView(context).apply { text = t; textSize = size; setTextColor(color); gravity = Gravity.CENTER })
-    }
+    addView(ImageView(context).apply { setImageDrawable(Icon(context, icon, size)) })
+    addView(LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(6), dp(14), 0)
+      listOf(Triple(title, 18f, 0xFFFFB347.toInt()), Triple(sub, 12f, 0x99FFFFFF.toInt())).forEach { (t, s, color) ->
+        addView(TextView(context).apply {
+          text = t; textSize = s; setTextColor(color)
+          gravity = if (wide) Gravity.START else Gravity.CENTER
+          if (s > 14f) typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(if (wide) -2 else -1, -2))
+      }
+    }, LinearLayout.LayoutParams(-2, -2))
   }
 
   private fun browse(type: Int, action: String = "") = startActivity(
@@ -146,6 +154,8 @@ private class Header(c: Context) : View(c) {
     val d = resources.displayMetrics.density
     val x = width / 2f
     val y = 112 * d
+    val glow = Paint().apply { shader = RadialGradient(x, y, 130 * d, 0x55FF8A00, 0, Shader.TileMode.CLAMP) }
+    canvas.drawCircle(x, y, 130 * d, glow)
     p.textSize = 26 * d; p.letterSpacing = 0.12f
     val arc = Path().apply { addArc(RectF(x - 76 * d, y - 76 * d, x + 76 * d, y + 76 * d), 180f, 180f) }
     canvas.drawTextOnPath("STAR SMART TV", arc, 0f, 0f, p)
@@ -161,6 +171,8 @@ private class Header(c: Context) : View(c) {
     p.setShadowLayer(18 * d, 0f, 0f, p.color)
     canvas.drawPath(star, p)
     p.clearShadowLayer()
+    p.textSize = 11 * d; p.letterSpacing = 0.4f
+    canvas.drawText("STAR SYRIA", x, 168 * d, p)
   }
   init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 }

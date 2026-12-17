@@ -326,7 +326,9 @@ class MainActivity : Activity() {
     }
     list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, shown.map { it.name }) {
       override fun getView(i: Int, v: android.view.View?, p: android.view.ViewGroup) =
-        (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context) }
+        (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context); textSize = 15f
+          compoundDrawablePadding = Ui.px(context, 12)
+          setCompoundDrawablesRelativeWithIntrinsicBounds(Icon(context, "play", 34), null, null, null) }
     }
     status.text = if (shown.isEmpty()) "لا يوجد محتوى هنا. أضف باقة أو جرّب زر يوتيوب" else "${shown.size} عنصر"
   }
