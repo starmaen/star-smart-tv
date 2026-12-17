@@ -19,7 +19,7 @@ object Archive {
     "comedy" to "كوميديا", "horror" to "رعب", "sci" to "خيال علمي", "western" to "غربي",
     "noir" to "جريمة وغموض", "crime" to "جريمة وغموض", "mystery" to "جريمة وغموض", "action" to "أكشن",
     "adventure" to "مغامرة", "war" to "حرب", "romance" to "رومانسي", "animation" to "رسوم متحركة",
-    "cartoon" to "رسوم متحركة", "documentary" to "وثائقي", "drama" to "دراما", "silent" to "أفلام صامتة")
+    "cartoon" to "رسوم متحركة", "documentary" to "وثائقي", "drama" to "دراما", "silent" to "أفلام صامتة", "family" to "عائلي", "history" to "تاريخي")
 
   private fun search(collection: String, library: String, type: Int): List<Item> {
     val q = "collection:$collection AND mediatype:movies AND licenseurl:(*publicdomain* OR *creativecommons*)"

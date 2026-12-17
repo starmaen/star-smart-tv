@@ -21,6 +21,11 @@ class MainActivity : Activity() {
   private var group: String? = null
   private var request = 0
   private val tabs = ArrayList<TextView>()
+  private var section = 0
+  private var genre: String? = null
+  private val sectionChips = ArrayList<TextView>()
+  private val genreChips = ArrayList<TextView>()
+  private lateinit var filters: LinearLayout
   private lateinit var groupChip: TextView
   private lateinit var search: EditText
   private lateinit var list: ListView
@@ -39,7 +44,7 @@ class MainActivity : Activity() {
       tabs.add(c); bar.addView(c)
     }
     bar.addView(Ui.chip(this, "▶ يوتيوب") {
-      startActivity(Intent(this, YouTubeActivity::class.java).putExtra("q", search.text.toString()))
+      startActivity(Intent(this, YouTubeActivity::class.java).putExtra("q", youtubeQuery()))
     })
     groupChip = Ui.chip(this, "") { pickGroup() }
     bar.addView(groupChip)
@@ -49,6 +54,20 @@ class MainActivity : Activity() {
         .setMessage("Star Syria\nstarsyria2500@gmail.com").show()
     })
     val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(bar) }
+    val sectionRow = LinearLayout(this)
+    Classify.sections.forEachIndexed { i, t ->
+      val c = Ui.chip(this, t) { section = i; filter() }
+      sectionChips.add(c); sectionRow.addView(c)
+    }
+    val genreRow = LinearLayout(this)
+    (listOf("كل الأنواع") + Classify.genres.map { it.first }).forEachIndexed { i, t ->
+      val c = Ui.chip(this, t) { genre = if (i == 0) null else t; filter() }
+      genreChips.add(c); genreRow.addView(c)
+    }
+    filters = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    listOf(sectionRow, genreRow).forEach { row ->
+      filters.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+    }
     search = EditText(this).apply {
       hint = "بحث"; setSingleLine(); background = Ui.glass(context)
       setTextColor(-1); setHintTextColor(0xAAFFFFFF.toInt())
@@ -64,10 +83,19 @@ class MainActivity : Activity() {
     list.setOnItemClickListener { _, _, i, _ -> open(i) }
     root.addView(scroll)
     root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16, 4, 16, 0) })
+    root.addView(filters)
     root.addView(status)
     root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
     setContentView(root)
     load(false)
+  }
+
+  private fun youtubeQuery(): String {
+    val typed = search.text.toString()
+    if (typed.isNotBlank() || type == Playlist.LIVE) return typed
+    val kind = if (type == Playlist.MOVIE) "أفلام" else "مسلسلات"
+    val lang = when (section) { 1 -> "عربية"; 2, 3 -> "أجنبية مترجمة"; else -> "" }
+    return "$kind ${genre.orEmpty()} $lang كاملة"
   }
 
   private fun open(index: Int) {
@@ -127,10 +155,12 @@ class MainActivity : Activity() {
       val items = ArrayList<Item>()
       try {
         val cache = File(filesDir, "p${source.hashCode()}.m3u")
-        if (refresh || !cache.exists()) {
-          val text = Archive.get(source)
-          if ("#EXTINF" !in text) error("الرابط ليس قائمة M3U")
-          cache.writeText(text)
+        if (refresh || !cache.exists() || System.currentTimeMillis() - cache.lastModified() > 12 * 3600_000L) {
+          try {
+            val text = Archive.get(source)
+            if ("#EXTINF" !in text) error("الرابط ليس قائمة M3U")
+            cache.writeText(text)
+          } catch (e: Exception) { if (!cache.exists()) throw e }
         }
         items.addAll(Playlist.parse(cache))
       } catch (e: Throwable) { error = e.message }
@@ -159,8 +189,12 @@ class MainActivity : Activity() {
     tabs.forEachIndexed { i, c -> c.isSelected = i == type }
     groupChip.text = "${group ?: "كل التصنيفات"} ▾"
     val q = search.text.toString()
-    shown = all.filter { it.type == type && (group == null || it.group == group || it.library == group) && it.name.contains(q, true) }
+    val vod = type != Playlist.LIVE
+    filters.visibility = if (vod) android.view.View.VISIBLE else android.view.View.GONE
+    sectionChips.forEachIndexed { i, c -> c.isSelected = i == section }
+    genreChips.forEachIndexed { i, c -> c.isSelected = if (i == 0) genre == null else c.text == genre }
+    shown = all.filter { it.type == type && (!vod || ((section == 0 || it.section == section) && (genre == null || it.genre == genre))) && (group == null || it.group == group || it.library == group) && it.name.contains(q, true) }
     list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.name })
-    status.text = "${shown.size} عنصر"
+    status.text = if (shown.isEmpty()) "لا يوجد محتوى هنا. أضف باقة أو جرّب زر يوتيوب" else "${shown.size} عنصر"
   }
 }
