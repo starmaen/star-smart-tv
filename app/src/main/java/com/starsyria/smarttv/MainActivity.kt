@@ -295,10 +295,10 @@ class MainActivity : Activity() {
     sectionChips.forEachIndexed { i, c -> c.isSelected = i == section }
     genreChips.forEachIndexed { i, c -> c.isSelected = if (i == 0) genre == null else c.text == genre }
     channelChips.forEachIndexed { i, c -> c.isSelected = if (i == 0) channel == null else c.text == channel }
-    shown = all.filter {
+        shown = all.filter {
       it.type == type &&
-        (if (vod) (channel == null || it.channel == channel)
-         else ((section == 0 || it.section == section) && (genre == null || it.genre == genre))) &&
+        (if (vod) ((section == 0 || it.section == section) && (genre == null || it.genre == genre))
+         else (channel == null || it.channel == channel)) &&
         (group == null || it.group == group || it.library == group) &&
         it.name.contains(q, true)
     }
