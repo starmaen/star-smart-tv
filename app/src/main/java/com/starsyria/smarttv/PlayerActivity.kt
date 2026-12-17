@@ -2,6 +2,7 @@ package com.starsyria.smarttv
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -11,7 +12,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.*
 import androidx.media3.common.*
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
@@ -30,6 +36,10 @@ class PlayerActivity : Activity() {
   private var subs = listOf<Uri>()
   private var position = 0L
   private var request = 0
+  private lateinit var caption: TextView
+  private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+  private val translator = LiveTranslator { t -> runOnUiThread { showCaption(t) } }
+  private val hideCaption = Runnable { caption.visibility = View.GONE }
 
   override fun onCreate(saved: Bundle?) {
     super.onCreate(saved)
@@ -43,6 +53,7 @@ class PlayerActivity : Activity() {
       if (drawer.visibility == View.VISIBLE) drawer.requestFocus()
     }
     add("الترجمة") { subtitleMenu() }
+    add("ترجمة AI") { aiMenu() }
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
     val modes = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT,
       AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)
@@ -63,8 +74,72 @@ class PlayerActivity : Activity() {
     root.addView(view)
     root.addView(drawer, FrameLayout.LayoutParams(Ui.px(this, 260), -1, Gravity.START).apply { topMargin = Ui.px(this@PlayerActivity, 56) })
     root.addView(scroll, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+    caption = TextView(this).apply {
+      gravity = Gravity.CENTER; setShadowLayer(6f, 0f, 0f, 0xFF000000.toInt())
+      setBackgroundColor(0x88000000.toInt()); setPadding(24, 12, 24, 12); visibility = View.GONE
+    }
+    root.addView(caption)
+    styleCaption()
     setContentView(root)
     select(intent.getIntExtra("index", 0))
+  }
+
+  private fun styleCaption() {
+    caption.textSize = prefs.getInt("size", 20).toFloat()
+    caption.setTextColor(prefs.getInt("color", -1))
+    val at = listOf(Gravity.BOTTOM, Gravity.CENTER_VERTICAL, Gravity.TOP)[prefs.getInt("pos", 0)]
+    caption.layoutParams = FrameLayout.LayoutParams(-2, -2, at or Gravity.CENTER_HORIZONTAL).apply {
+      val m = Ui.px(this@PlayerActivity, 64); setMargins(24, m, 24, m)
+    }
+  }
+
+  private fun showCaption(text: String) {
+    caption.removeCallbacks(hideCaption)
+    caption.text = text
+    caption.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+    caption.postDelayed(hideCaption, 9000)
+  }
+
+  private fun choose(title: String, names: Array<String>, done: (Int) -> Unit) {
+    AlertDialog.Builder(this).setTitle(title).setItems(names) { _, i -> done(i) }.show()
+  }
+
+  private fun aiMenu() {
+    val toggle = if (translator.enabled) "إيقاف الترجمة" else "تشغيل الترجمة"
+    choose("ترجمة AI", arrayOf(toggle, "المفتاح والنموذج", "حجم النص", "لون النص", "موقع النص")) { i ->
+      when (i) {
+        0 -> if (translator.enabled) { translator.enabled = false; showCaption("") } else enableAi()
+        1 -> keyDialog()
+        2 -> choose("الحجم", arrayOf("صغير", "متوسط", "كبير", "كبير جداً")) {
+          prefs.edit().putInt("size", listOf(15, 20, 26, 34)[it]).apply(); styleCaption() }
+        3 -> choose("اللون", arrayOf("أبيض", "أصفر", "أخضر", "سماوي")) {
+          prefs.edit().putInt("color", listOf(-1, 0xFFFFEB3B.toInt(), 0xFF69F0AE.toInt(), 0xFF40C4FF.toInt())[it]).apply()
+          styleCaption() }
+        4 -> choose("الموقع", arrayOf("أسفل", "وسط", "أعلى")) { prefs.edit().putInt("pos", it).apply(); styleCaption() }
+      }
+    }
+  }
+
+  private fun enableAi() {
+    translator.key = prefs.getString("gkey", "")!!
+    translator.model = prefs.getString("gmodel", "gemini-3.8-flash")!!
+    if (translator.key.isEmpty()) { keyDialog(); return }
+    translator.enabled = true
+    showCaption("الترجمة تعمل… يظهر النص بعد عدة ثوانٍ")
+  }
+
+  private fun keyDialog() {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
+    val key = EditText(this).apply { hint = "مفتاح Gemini API"; setSingleLine(); setText(prefs.getString("gkey", "")) }
+    val model = EditText(this).apply { hint = "النموذج"; setSingleLine(); setText(prefs.getString("gmodel", "gemini-3.8-flash")) }
+    box.addView(key); box.addView(model)
+    AlertDialog.Builder(this).setTitle("إعداد الترجمة")
+      .setMessage("يُرسل صوت الفيديو إلى Google لترجمته. المفتاح يُحفظ على جهازك فقط.")
+      .setView(box)
+      .setPositiveButton("حفظ وتشغيل") { _, _ ->
+        prefs.edit().putString("gkey", key.text.toString().trim()).putString("gmodel", model.text.toString().trim()).apply()
+        enableAi()
+      }.setNegativeButton("إلغاء", null).show()
   }
 
   private fun tracks(label: String, kind: Int) {
@@ -75,6 +150,7 @@ class PlayerActivity : Activity() {
     val item = Queue.items.getOrNull(index) ?: return finish()
     val id = ++request
     stream = null; subs = emptyList(); position = 0
+    showCaption("")
     player?.stop()
     player?.clearMediaItems()
     if (!item.url.startsWith("ia:")) { start(item.url); return }
@@ -146,7 +222,13 @@ class PlayerActivity : Activity() {
 
   override fun onStart() {
     super.onStart()
-    val p = ExoPlayer.Builder(this).build()
+    val renderers = object : DefaultRenderersFactory(this) {
+      override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
+          enableAudioTrackPlaybackParams: Boolean): AudioSink =
+        DefaultAudioSink.Builder(context)
+          .setAudioProcessors(arrayOf<AudioProcessor>(TeeAudioProcessor(translator))).build()
+    }
+    val p = ExoPlayer.Builder(this, renderers).build()
     player = p
     view.player = p
     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("ar").build()
