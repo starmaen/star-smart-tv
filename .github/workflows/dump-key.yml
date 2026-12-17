@@ -1,5 +1,5 @@
 name: Dump signing key
-on: [workflow_dispatch]
+on: [push, workflow_dispatch]
 jobs:
   dump:
     runs-on: ubuntu-latest
