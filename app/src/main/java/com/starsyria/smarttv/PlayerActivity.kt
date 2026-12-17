@@ -1,7 +1,10 @@
 package com.starsyria.smarttv
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -12,23 +15,35 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import kotlin.concurrent.thread
+
+object Queue { var items = listOf<Item>() }
 
 class PlayerActivity : Activity() {
   private var player: ExoPlayer? = null
   private lateinit var view: PlayerView
+  private lateinit var drawer: ListView
+  private var stream: String? = null
+  private var subs = listOf<Uri>()
   private var position = 0L
+  private var request = 0
 
   override fun onCreate(saved: Bundle?) {
     super.onCreate(saved)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
-    view = PlayerView(this)
+    view = PlayerView(this).apply { setShowSubtitleButton(true) }
     val bar = LinearLayout(this)
-    fun add(label: String, action: () -> Unit) =
-      bar.addView(Ui.chip(this, label) { action() })
-    add("الجودة") {
-      player?.let { TrackSelectionDialogBuilder(this, "الجودة", it, C.TRACK_TYPE_VIDEO).build().show() }
+    fun add(label: String, action: () -> Unit) = bar.addView(Ui.chip(this, label) { action() })
+    add("☰ القائمة") {
+      drawer.visibility = if (drawer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+      if (drawer.visibility == View.VISIBLE) drawer.requestFocus()
     }
+    add("الترجمة") { subtitleMenu() }
+    add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
     val modes = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT,
       AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)
     var mode = 0
@@ -37,12 +52,96 @@ class PlayerActivity : Activity() {
       requestedOrientation = if (resources.configuration.orientation == 2)
         ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
-    view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { bar.visibility = it })
+    val scroll = HorizontalScrollView(this).apply { addView(bar) }
+    view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { scroll.visibility = it })
+
+    drawer = ListView(this).apply { setBackgroundColor(0xDD0D2F5C.toInt()); visibility = View.GONE }
+    drawer.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, Queue.items.map { it.name })
+    drawer.setOnItemClickListener { _, _, i, _ -> drawer.visibility = View.GONE; select(i) }
+
     val root = FrameLayout(this)
     root.addView(view)
-    root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+    root.addView(drawer, FrameLayout.LayoutParams(Ui.px(this, 260), -1, Gravity.START).apply { topMargin = Ui.px(this@PlayerActivity, 56) })
+    root.addView(scroll, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
     setContentView(root)
-    title = intent.getStringExtra("name")
+    select(intent.getIntExtra("index", 0))
+  }
+
+  private fun tracks(label: String, kind: Int) {
+    player?.let { TrackSelectionDialogBuilder(this, label, it, kind).build().show() }
+  }
+
+  private fun select(index: Int) {
+    val item = Queue.items.getOrNull(index) ?: return finish()
+    val id = ++request
+    stream = null; subs = emptyList(); position = 0
+    player?.stop()
+    player?.clearMediaItems()
+    if (!item.url.startsWith("ia:")) { start(item.url); return }
+    Toast.makeText(this, "جارٍ فتح ${item.name}…", Toast.LENGTH_SHORT).show()
+    thread {
+      val key = item.url.drop(3)
+      val videos = runCatching { Archive.videos(key) }.getOrDefault(emptyList())
+      val found = runCatching { Archive.subtitles(key).map { Uri.parse(it) } }.getOrDefault(emptyList())
+      runOnUiThread {
+        if (id != request || isFinishing) return@runOnUiThread
+        subs = found
+        when (videos.size) {
+          0 -> Toast.makeText(this, "لا يوجد ملف قابل للتشغيل", Toast.LENGTH_LONG).show()
+          1 -> start(videos[0].second)
+          else -> AlertDialog.Builder(this).setTitle(item.name)
+            .setItems(videos.map { it.first }.toTypedArray()) { _, i -> start(videos[i].second) }.show()
+        }
+      }
+    }
+  }
+
+  private fun start(url: String) { stream = url; prepare() }
+
+  private fun prepare() {
+    val p = player ?: return
+    val url = stream ?: return
+    val configs = subs.map { uri ->
+      val name = uri.lastPathSegment.orEmpty().lowercase()
+      val arabic = uri.scheme == "file" || "arabic" in name || Regex("[._ -]ara?[._ -]").containsMatchIn(name)
+      MediaItem.SubtitleConfiguration.Builder(uri)
+        .setMimeType(if (name.endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+        .setLanguage(if (arabic) "ar" else "und")
+        .setLabel(if (arabic) "العربية" else uri.lastPathSegment)
+        .build()
+    }
+    p.setMediaItem(MediaItem.Builder().setUri(url).setSubtitleConfigurations(configs).build())
+    p.seekTo(position)
+    p.prepare()
+    p.play()
+  }
+
+  private fun subtitleMenu() {
+    AlertDialog.Builder(this).setTitle("الترجمة")
+      .setItems(arrayOf("اختيار من الترجمات المتوفرة", "تحميل ملف ترجمة SRT من الجهاز")) { _, i ->
+        if (i == 0) tracks("الترجمة", C.TRACK_TYPE_TEXT)
+        else startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+          .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1)
+      }.show()
+  }
+
+  override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+    val uri = data?.data ?: return
+    if (code != 1 || result != RESULT_OK) return
+    try {
+      val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+      // ملفات عربية كثيرة بترميز Windows-1256 فنحوّلها إلى UTF-8
+      val text = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }
+        catch (e: Exception) { String(bytes, Charset.forName("windows-1256")) }
+      val vtt = text.trimStart('\uFEFF').startsWith("WEBVTT")
+      val file = File(cacheDir, if (vtt) "local.vtt" else "local.srt")
+      file.writeText(text)
+      subs = listOf(Uri.fromFile(file))
+      player?.let { if (!it.isCurrentMediaItemLive && it.currentPosition > 0) position = it.currentPosition }
+      prepare()
+    } catch (e: Exception) {
+      Toast.makeText(this, "تعذّرت قراءة الملف", Toast.LENGTH_LONG).show()
+    }
   }
 
   override fun onStart() {
@@ -50,21 +149,27 @@ class PlayerActivity : Activity() {
     val p = ExoPlayer.Builder(this).build()
     player = p
     view.player = p
+    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage("ar").build()
     p.addListener(object : Player.Listener {
       override fun onPlayerError(error: PlaybackException) {
         Toast.makeText(this@PlayerActivity, "تعذّر التشغيل: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
       }
     })
-    p.setMediaItem(MediaItem.fromUri(intent.getStringExtra("url") ?: return))
-    p.seekTo(position)
-    p.prepare()
-    p.play()
+    prepare()
   }
 
   override fun onStop() {
-    player?.let { position = if (it.isCurrentMediaItemLive) 0 else it.currentPosition; it.release() }
+    player?.let {
+      if (it.mediaItemCount > 0) position = if (it.isCurrentMediaItemLive) 0 else it.currentPosition
+      it.release()
+    }
     player = null
     super.onStop()
+  }
+
+  @Deprecated("Deprecated in Java")
+  override fun onBackPressed() {
+    if (drawer.visibility == View.VISIBLE) drawer.visibility = View.GONE else super.onBackPressed()
   }
 
   override fun onWindowFocusChanged(focus: Boolean) {

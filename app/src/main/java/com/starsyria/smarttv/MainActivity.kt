@@ -58,7 +58,7 @@ class MainActivity : Activity() {
     })
     status = TextView(this).apply { setTextColor(-1); setPadding(32, 12, 32, 4) }
     list = ListView(this).apply { divider = null }
-    list.setOnItemClickListener { _, _, i, _ -> open(shown[i]) }
+    list.setOnItemClickListener { _, _, i, _ -> open(i) }
     root.addView(scroll)
     root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(16, 4, 16, 0) })
     root.addView(status)
@@ -67,25 +67,9 @@ class MainActivity : Activity() {
     load(false)
   }
 
-  private fun play(url: String, name: String) =
-    startActivity(Intent(this, PlayerActivity::class.java).putExtra("url", url).putExtra("name", name))
-
-  private fun open(item: Item) {
-    if (!item.url.startsWith("ia:")) { play(item.url, item.name); return }
-    status.text = "جارٍ فتح ${item.name}…"
-    thread {
-      val v = runCatching { Archive.videos(item.url.drop(3)) }.getOrDefault(emptyList())
-      runOnUiThread {
-        if (isFinishing) return@runOnUiThread
-        status.text = ""
-        when (v.size) {
-          0 -> Toast.makeText(this, "لا يوجد ملف قابل للتشغيل", Toast.LENGTH_LONG).show()
-          1 -> play(v[0].second, item.name)
-          else -> AlertDialog.Builder(this).setTitle(item.name)
-            .setItems(v.map { it.first }.toTypedArray()) { _, i -> play(v[i].second, v[i].first) }.show()
-        }
-      }
-    }
+  private fun open(index: Int) {
+    Queue.items = shown
+    startActivity(Intent(this, PlayerActivity::class.java).putExtra("index", index))
   }
 
   private fun saved(): JSONArray = JSONArray(prefs.getString("packs", "[]"))
@@ -161,8 +145,10 @@ class MainActivity : Activity() {
   }
 
   private fun pickGroup() {
-    val g = listOf("الكل") + all.filter { it.type == type }.map { it.group }.distinct().sorted()
-    AlertDialog.Builder(this).setTitle("التصنيف")
+    val items = all.filter { it.type == type }
+    val g = listOf("الكل") + items.map { it.library }.filter { it.isNotEmpty() }.distinct() +
+      items.map { it.group }.distinct().sorted()
+    AlertDialog.Builder(this).setTitle("النوع أو المكتبة")
       .setItems(g.toTypedArray()) { _, i -> group = if (i == 0) null else g[i]; filter() }.show()
   }
 
@@ -170,7 +156,7 @@ class MainActivity : Activity() {
     tabs.forEachIndexed { i, c -> c.isSelected = i == type }
     groupChip.text = "${group ?: "كل التصنيفات"} ▾"
     val q = search.text.toString()
-    shown = all.filter { it.type == type && (group == null || it.group == group) && it.name.contains(q, true) }
+    shown = all.filter { it.type == type && (group == null || it.group == group || it.library == group) && it.name.contains(q, true) }
     list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.name })
     status.text = "${shown.size} عنصر"
   }
