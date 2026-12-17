@@ -21,10 +21,15 @@ class MainActivity : Activity() {
   private var group: String? = null
   private var request = 0
   private val tabs = ArrayList<TextView>()
-  private var section = 0
+    private var section = 0
   private var genre: String? = null
+  private var channel: String? = null
   private val sectionChips = ArrayList<TextView>()
   private val genreChips = ArrayList<TextView>()
+  private val channelChips = ArrayList<TextView>()
+  private lateinit var sectionRow: LinearLayout
+  private lateinit var genreRow: LinearLayout
+  private lateinit var channelRow: LinearLayout
   private lateinit var filters: LinearLayout
   private lateinit var groupChip: TextView
   private lateinit var search: EditText
@@ -40,7 +45,7 @@ class MainActivity : Activity() {
     }
     val bar = LinearLayout(this)
     listOf("مباشر", "أفلام", "مسلسلات").forEachIndexed { i, t ->
-      val c = Ui.chip(this, t) { type = i; group = null; filter() }
+            val c = Ui.chip(this, t) { type = i; group = null; channel = null; filter() }
       tabs.add(c); bar.addView(c)
     }
         bar.addView(Ui.chip(this, "▶ يوتيوب") {
@@ -55,18 +60,23 @@ class MainActivity : Activity() {
         .setMessage("Star Syria\nstarsyria2500@gmail.com").show()
     })
     val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(bar) }
-    val sectionRow = LinearLayout(this)
+        sectionRow = LinearLayout(this)
     Classify.sections.forEachIndexed { i, t ->
       val c = Ui.chip(this, t) { section = i; filter() }
       sectionChips.add(c); sectionRow.addView(c)
     }
-    val genreRow = LinearLayout(this)
+    genreRow = LinearLayout(this)
     (listOf("كل الأنواع") + Classify.genres.map { it.first } + "منوعات").forEachIndexed { i, t ->
       val c = Ui.chip(this, t) { genre = if (i == 0) null else t; filter() }
       genreChips.add(c); genreRow.addView(c)
     }
+    channelRow = LinearLayout(this)
+    (listOf("كل الفئات") + ChannelClassifier.categories).forEachIndexed { i, t ->
+      val c = Ui.chip(this, t) { channel = if (i == 0) null else t; filter() }
+      channelChips.add(c); channelRow.addView(c)
+    }
     filters = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    listOf(sectionRow, genreRow).forEach { row ->
+    listOf(sectionRow, genreRow, channelRow).forEach { row ->
       filters.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
     }
     search = EditText(this).apply {
@@ -276,11 +286,22 @@ class MainActivity : Activity() {
     tabs.forEachIndexed { i, c -> c.isSelected = i == type }
     groupChip.text = "${group ?: "كل التصنيفات"} ▾"
     val q = search.text.toString()
-    val vod = type != Playlist.LIVE
-    filters.visibility = if (vod) android.view.View.VISIBLE else android.view.View.GONE
+        val vod = type != Playlist.LIVE
+    // في «مباشر» نعرض صف فئات القنوات فقط، وفي الأفلام/المسلسلات نعرض صفَّي القسم والنوع
+    filters.visibility = android.view.View.VISIBLE
+    sectionRow.visibility = if (vod) android.view.View.VISIBLE else android.view.View.GONE
+    genreRow.visibility = if (vod) android.view.View.VISIBLE else android.view.View.GONE
+    channelRow.visibility = if (vod) android.view.View.GONE else android.view.View.VISIBLE
     sectionChips.forEachIndexed { i, c -> c.isSelected = i == section }
     genreChips.forEachIndexed { i, c -> c.isSelected = if (i == 0) genre == null else c.text == genre }
-    shown = all.filter { it.type == type && (!vod || ((section == 0 || it.section == section) && (genre == null || it.genre == genre))) && (group == null || it.group == group || it.library == group) && it.name.contains(q, true) }
+    channelChips.forEachIndexed { i, c -> c.isSelected = if (i == 0) channel == null else c.text == channel }
+    shown = all.filter {
+      it.type == type &&
+        (if (vod) (channel == null || it.channel == channel)
+         else ((section == 0 || it.section == section) && (genre == null || it.genre == genre))) &&
+        (group == null || it.group == group || it.library == group) &&
+        it.name.contains(q, true)
+    }
     list.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, shown.map { it.name })
     status.text = if (shown.isEmpty()) "لا يوجد محتوى هنا. أضف باقة أو جرّب زر يوتيوب" else "${shown.size} عنصر"
   }
