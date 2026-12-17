@@ -15,6 +15,8 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
+  // قائمة عامة مجانية بالعربية من مشروع iptv-org
+  private val freeList = "https://iptv-org.github.io/iptv/languages/ara.m3u"
   private var all = listOf<Item>()
   private var shown = listOf<Item>()
   private var type = Playlist.LIVE
@@ -54,7 +56,7 @@ class MainActivity : Activity() {
     listOf(tabs, search, spinner, status).forEach { root.addView(it) }
     root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
     setContentView(root)
-    if (cache.exists()) load(null) else settings()
+    if (cache.exists()) load(null) else load(freeList)
   }
 
   private fun button(label: String, action: () -> Unit) =
@@ -69,7 +71,7 @@ class MainActivity : Activity() {
     val user = field("اسم المستخدم (Xtream فقط)", "user")
     val pass = field("كلمة المرور (Xtream فقط)", "pass")
     box.addView(TextView(this).apply { text = "Star Syria\nstarsyria2500@gmail.com"; setPadding(0, 24, 0, 0) })
-    AlertDialog.Builder(this).setTitle("إضافة اشتراكك").setView(box)
+    AlertDialog.Builder(this).setTitle("مصدر القنوات").setView(box)
       .setPositiveButton("تحميل") { _, _ ->
         val u = url.text.toString().trim()
         val n = user.text.toString().trim()
@@ -78,7 +80,8 @@ class MainActivity : Activity() {
         val full = if (n.isEmpty()) u else
           "${u.trimEnd('/')}/get.php?username=${Uri.encode(n)}&password=${Uri.encode(p)}&type=m3u_plus&output=m3u8"
         load(full)
-      }.setNegativeButton("إلغاء", null).show()
+      }.setNeutralButton("القنوات المجانية") { _, _ -> load(freeList) }
+      .setNegativeButton("إلغاء", null).show()
   }
 
   private fun load(source: String?) {
