@@ -12,14 +12,15 @@ jobs:
       - name: Restore signing key
         uses: actions/cache@v4
         with:
-          path: app/release.jks
-          key: release-keystore-v1
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Create signing key once
         run: |
-          if [ ! -f app/release.jks ]; then
-            keytool -genkeypair -v -keystore app/release.jks -storepass starsmarttv -keypass starsmarttv \
-              -alias star -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Star Smart TV, O=Star Syria, C=SY"
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug, O=Android, C=US"
           fi
       - run: gradle assembleRelease
       - uses: actions/upload-artifact@v4
