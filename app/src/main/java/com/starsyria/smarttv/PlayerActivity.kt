@@ -38,7 +38,7 @@ class PlayerActivity : Activity() {
   private var request = 0
   private lateinit var caption: TextView
   private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
-  private val translator = LiveTranslator { t -> runOnUiThread { showCaption(t) } }
+  private val translator = LiveTranslator({ Providers.translateAny(this, it) }) { t -> runOnUiThread { showCaption(t) } }
   private val hideCaption = Runnable { caption.visibility = View.GONE }
 
   override fun onCreate(saved: Bundle?) {
@@ -106,10 +106,10 @@ class PlayerActivity : Activity() {
 
   private fun aiMenu() {
     val toggle = if (translator.enabled) "إيقاف الترجمة" else "تشغيل الترجمة"
-    choose("ترجمة AI", arrayOf(toggle, "المفتاح والنموذج", "حجم النص", "لون النص", "موقع النص")) { i ->
+    choose("ترجمة AI", arrayOf(toggle, "المزوّدون", "حجم النص", "لون النص", "موقع النص")) { i ->
       when (i) {
         0 -> if (translator.enabled) { translator.enabled = false; showCaption("") } else enableAi()
-        1 -> keyDialog()
+        1 -> ProviderMenu(this).show()
         2 -> choose("الحجم", arrayOf("صغير", "متوسط", "كبير", "كبير جداً")) {
           prefs.edit().putInt("size", listOf(15, 20, 26, 34)[it]).apply(); styleCaption() }
         3 -> choose("اللون", arrayOf("أبيض", "أصفر", "أخضر", "سماوي")) {
@@ -121,25 +121,9 @@ class PlayerActivity : Activity() {
   }
 
   private fun enableAi() {
-    translator.key = prefs.getString("gkey", "")!!
-    translator.model = prefs.getString("gmodel", "gemini-3.8-flash")!!
-    if (translator.key.isEmpty()) { keyDialog(); return }
+    if (Providers.list(this).none { it.optBoolean("on") }) { ProviderMenu(this).show(); return }
     translator.enabled = true
     showCaption("الترجمة تعمل… يظهر النص بعد عدة ثوانٍ")
-  }
-
-  private fun keyDialog() {
-    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
-    val key = EditText(this).apply { hint = "مفتاح Gemini API"; setSingleLine(); setText(prefs.getString("gkey", "")) }
-    val model = EditText(this).apply { hint = "النموذج"; setSingleLine(); setText(prefs.getString("gmodel", "gemini-3.8-flash")) }
-    box.addView(key); box.addView(model)
-    AlertDialog.Builder(this).setTitle("إعداد الترجمة")
-      .setMessage("يُرسل صوت الفيديو إلى Google لترجمته. المفتاح يُحفظ على جهازك فقط.")
-      .setView(box)
-      .setPositiveButton("حفظ وتشغيل") { _, _ ->
-        prefs.edit().putString("gkey", key.text.toString().trim()).putString("gmodel", model.text.toString().trim()).apply()
-        enableAi()
-      }.setNegativeButton("إلغاء", null).show()
   }
 
   private fun tracks(label: String, kind: Int) {
