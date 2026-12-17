@@ -88,6 +88,44 @@ class MainActivity : Activity() {
     root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
     setContentView(root)
     load(false)
+    intent.data?.let { if (saved == null) importFile(it) }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    intent.data?.let { importFile(it) }
+  }
+
+  override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+    if (code == 1 && result == RESULT_OK) data?.data?.let { importFile(it) }
+  }
+
+  private fun importFile(uri: Uri) {
+    status.text = "جارٍ استيراد الملف…"
+    thread {
+      try {
+        val title = runCatching {
+          contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull() ?: "باقة من الجهاز"
+        val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+        val text = try {
+          Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (e: Exception) { String(bytes, java.nio.charset.Charset.forName("windows-1256")) }
+        val file = "local${System.currentTimeMillis()}.m3u"
+        File(filesDir, file).writeText(text)
+        if (Playlist.parse(File(filesDir, file)).isEmpty()) {
+          File(filesDir, file).delete(); error("الملف ليس قائمة M3U")
+        }
+        runOnUiThread {
+          val a = saved().put(JSONObject().put("name", title).put("url", "file:$file"))
+          prefs.edit().putString("packs", a.toString()).putString("active", "file:$file").apply()
+          group = null; load(false)
+        }
+      } catch (e: Throwable) {
+        runOnUiThread { status.text = "تعذّر الاستيراد: ${e.message}" }
+      }
+    }
   }
 
   private fun youtubeQuery(): String {
@@ -113,7 +151,13 @@ class MainActivity : Activity() {
         prefs.edit().putString("active", if (i == 0) freeList else a.getJSONObject(i - 1).getString("url")).apply()
         group = null; load(false)
       }
-      .setPositiveButton("إضافة") { _, _ -> addPackage() }
+      .setPositiveButton("إضافة") { _, _ ->
+        AlertDialog.Builder(this).setTitle("إضافة باقة")
+          .setItems(arrayOf("رابط M3U أو Xtream", "ملف من الجهاز")) { _, i ->
+            if (i == 0) addPackage() else startActivityForResult(
+              Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1)
+          }.show()
+      }
       .setNeutralButton("تحديث") { _, _ -> load(true) }
       .setNegativeButton("حذف الحالية") { _, _ ->
         val active = prefs.getString("active", freeList)
@@ -154,8 +198,9 @@ class MainActivity : Activity() {
       var error: String? = null
       val items = ArrayList<Item>()
       try {
-        val cache = File(filesDir, "p${source.hashCode()}.m3u")
-        if (refresh || !cache.exists() || System.currentTimeMillis() - cache.lastModified() > 12 * 3600_000L) {
+        val local = source.startsWith("file:")
+        val cache = File(filesDir, if (local) source.drop(5) else "p${source.hashCode()}.m3u")
+        if (!local && (refresh || !cache.exists() || System.currentTimeMillis() - cache.lastModified() > 12 * 3600_000L)) {
           try {
             val text = Archive.get(source)
             if ("#EXTINF" !in text) error("الرابط ليس قائمة M3U")
