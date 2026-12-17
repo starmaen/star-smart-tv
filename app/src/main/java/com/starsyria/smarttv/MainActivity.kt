@@ -60,7 +60,7 @@ class MainActivity : Activity() {
       sectionChips.add(c); sectionRow.addView(c)
     }
     val genreRow = LinearLayout(this)
-    (listOf("كل الأنواع") + Classify.genres.map { it.first }).forEachIndexed { i, t ->
+    (listOf("كل الأنواع") + Classify.genres.map { it.first } + "منوعات").forEachIndexed { i, t ->
       val c = Ui.chip(this, t) { genre = if (i == 0) null else t; filter() }
       genreChips.add(c); genreRow.addView(c)
     }
@@ -209,8 +209,9 @@ class MainActivity : Activity() {
         }
         items.addAll(Playlist.parse(cache))
       } catch (e: Throwable) { error = e.message }
-      publish(id, items.toList(), error, "جارٍ تحميل مكتبة الأفلام…")
-      val library = Archive.library()
+      val old = Archive.cached(this)
+      publish(id, items + old, error, if (old.isEmpty()) "جارٍ تحميل مكتبة الأفلام…" else "")
+      val library = Archive.library(this, refresh)
       publish(id, items + library, error, if (library.isEmpty()) "تعذّر تحميل المكتبة المجانية" else "")
     }
   }

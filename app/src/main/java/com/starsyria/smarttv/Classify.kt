@@ -20,10 +20,10 @@ object Classify {
     i.library == Archive.ARABIC -> 1
     i.library == Archive.TRANSLATED -> 2
     i.url.startsWith("ia:") -> 3
-    translated.containsMatchIn("${i.group} ${i.name}") -> 2
-    arabic.containsMatchIn(i.group) -> 1
+    translated.containsMatchIn("${i.group} ${i.name} ${i.tags}") -> 2
+    arabic.containsMatchIn("${i.group} ${i.tags}") -> 1
     else -> 0
   }
 
-  fun genre(i: Item) = genres.firstOrNull { it.second.containsMatchIn("${i.group} ${i.name}") }?.first
+  fun genre(i: Item) = genres.firstOrNull { it.second.containsMatchIn("${i.group} ${i.name} ${i.tags}") }?.first
 }

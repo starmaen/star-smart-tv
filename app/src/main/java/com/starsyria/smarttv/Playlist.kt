@@ -2,7 +2,7 @@ package com.starsyria.smarttv
 
 import java.io.File
 
-data class Item(val name: String, val group: String, val url: String, val type: Int, val library: String = "") {
+data class Item(val name: String, val group: String, val url: String, val type: Int, val library: String = "", val tags: String = "") {
   val section by lazy { Classify.section(this) }
   val genre by lazy { Classify.genre(this) }
 }
