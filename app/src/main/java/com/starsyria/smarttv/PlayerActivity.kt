@@ -25,7 +25,7 @@ class PlayerActivity : Activity() {
     view = PlayerView(this)
     val bar = LinearLayout(this)
     fun add(label: String, action: () -> Unit) =
-      bar.addView(Button(this).apply { text = label; setOnClickListener { action() } })
+      bar.addView(Ui.chip(this, label) { action() })
     add("الجودة") {
       player?.let { TrackSelectionDialogBuilder(this, "الجودة", it, C.TRACK_TYPE_VIDEO).build().show() }
     }
