@@ -30,6 +30,13 @@ object Screen {
     a.finish()
   }
 
+  /** بعد العودة من ملء الشاشة تبقى هوامش الوضع الأفقي القديمة، فنطلب إعادة حسابها */
+  fun refreshInsets(v: View) {
+    v.requestApplyInsets()
+    v.postDelayed({ v.requestApplyInsets() }, 350)
+    v.postDelayed({ v.requestApplyInsets() }, 900)
+  }
+
   fun level(a: Activity) = a.getSharedPreferences("app", 0).getInt("scale", 0)
 
   fun next(a: Activity) {

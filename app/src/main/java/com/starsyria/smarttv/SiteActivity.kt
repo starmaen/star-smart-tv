@@ -179,6 +179,12 @@ class SiteActivity : Activity() {
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     fit?.let { root.removeView(it) }
     Screen.immersive(this, false)
+    Screen.refreshInsets(root)
+  }
+
+  override fun onConfigurationChanged(c: android.content.res.Configuration) {
+    super.onConfigurationChanged(c)
+    Screen.refreshInsets(root)
   }
 
   override fun onWindowFocusChanged(focus: Boolean) {

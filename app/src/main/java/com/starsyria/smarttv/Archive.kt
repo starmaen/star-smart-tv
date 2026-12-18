@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 object Archive {
   const val ARABIC = "مكتبة الأفلام العربية"
   const val TRANSLATED = "مكتبة الأفلام الأجنبية المترجمة"
-  private const val CACHE = "archive_library.json"
+  private const val CACHE = "archive_library_v3.json"
   private const val CACHE_MS = 12 * 3600_000L
 
   fun get(url: String): String {
@@ -120,13 +120,12 @@ object Archive {
       "collection:(feature_films OR SciFi_Horror OR Film_Noir OR Comedy_Films OR silent_films OR animationandcartoons OR classic_cartoons) AND " +
       "licenseurl:(*publicdomain* OR *creativecommons*)"
 
-  // مسلسلات كلاسيكية من أرشيف الإنترنت، ومسلسلات عربية برخصة مفتوحة صريحة فقط
-  private val classicSeries =
-    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND collection:classic_tv"
-  private val openArabicSeries =
-    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND licenseurl:(*publicdomain* OR *creativecommons*) AND " +
-      "(language:ara OR language:Arabic) AND (title:(مسلسل OR حلقة OR الحلقة) OR subject:(مسلسل OR series))"
-  private val seriesBad = Regex("(quran|قرآن|قران|مصحف|تلاوة|porn|\\bsex\\b|سكس|إباحي|اباحي|xxx)", ignore)
+  // مسلسلات مصنّفة صراحةً "ملكية عامة" فقط، دون إعلانات أو تسجيلات أخبار.
+  // لا نضيف مسلسلات عربية من هذا المصدر لأن المتاح منها منسوخ من مواقع قرصنة
+  private val publicDomainSeries =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND collection:classic_tv AND licenseurl:*publicdomain* AND " +
+      "NOT title:(commercial OR commercials OR election OR campaign OR news)"
+  private val seriesBad = Regex("(commercial|campaign|election|\\bnews\\b|porn|\\bsex\\b|xxx)", ignore)
   private fun seriesOk(t: String, s: String) = t.isNotBlank() && !seriesBad.containsMatchIn("$t $s")
 
   private fun fetchAll(): List<Item> {
@@ -138,8 +137,7 @@ object Archive {
         Callable { search(translatedSubtitles, TRANSLATED, Playlist.MOVIE, 200) { t, s -> translatedOk(t, s) } },
         Callable { search(translatedTitle, TRANSLATED, Playlist.MOVIE, 400) { t, s -> translatedOk(t, s) } },
         Callable { search(licensedFilms, "", Playlist.MOVIE, 500) { t, s -> baseOk(t, s) } },
-        Callable { search(classicSeries, "مسلسلات كلاسيكية", Playlist.SERIES, 300) { t, s -> seriesOk(t, s) } },
-        Callable { search(openArabicSeries, ARABIC, Playlist.SERIES, 200) { t, s -> seriesOk(t, s) } }
+        Callable { search(publicDomainSeries, "مسلسلات كلاسيكية", Playlist.SERIES, 500) { t, s -> seriesOk(t, s) } }
       )
       val results = pool.invokeAll(tasks, 110, TimeUnit.SECONDS).map { f ->
         runCatching { if (f.isCancelled) emptyList() else f.get() }.getOrDefault(emptyList())
@@ -149,7 +147,7 @@ object Archive {
       val classics = results[4].filter { it.url !in taken }.map {
         it.copy(library = if (it.group == "منوعات") "أفلام كلاسيكية" else "أفلام ${it.group}")
       }
-      return (main + classics + results[5] + results[6]).distinctBy { it.url }
+      return (main + classics + results[5]).distinctBy { it.url }
     } finally {
       pool.shutdownNow()
     }
