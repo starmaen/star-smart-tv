@@ -23,6 +23,13 @@ object Screen {
       View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
   }
 
+  /** سهم الرجوع: يعيدك إلى الواجهة الرئيسية ويغلق الشاشات التي فوقها */
+  fun home(a: Activity) {
+    a.startActivity(android.content.Intent(a, HomeActivity::class.java)
+      .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    a.finish()
+  }
+
   fun level(a: Activity) = a.getSharedPreferences("app", 0).getInt("scale", 0)
 
   fun next(a: Activity) {
