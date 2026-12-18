@@ -65,6 +65,7 @@ class PlayerActivity : Activity() {
     add("ترجمة AI") { aiMenu() }
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
     add("⛶ العرض") { nextLevel() }
+    add("🎚 ضبط") { tune() }
     applyLevel()
     fun saverLabel() = if (prefs.getBoolean("saver", true)) "📶 توفير ✓" else "📶 توفير ✗"
     bar.addView(Ui.chip(this, saverLabel()) { chip ->
@@ -96,7 +97,7 @@ class PlayerActivity : Activity() {
 
     val root = FrameLayout(this)
     root.addView(view)
-    root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+    view.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
       if (r - l != or2 - ol || b - t != ob - ot) applyLevel()
     }
     root.addView(drawer, FrameLayout.LayoutParams(Ui.px(this, 260), -1, Gravity.START).apply { topMargin = Ui.px(this@PlayerActivity, 56) })
@@ -114,40 +115,69 @@ class PlayerActivity : Activity() {
 
   // مستوى مستقل لكل وضع، ويُطبَّق على إطار الفيديو الحقيقي عبر أوضاع المشغل الأصلية
   private fun sideways() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-  private fun key() = if (sideways()) "scale_l" else "scale_p"
-  private fun level() = prefs.getInt(key(), prefs.getInt("scale", if (sideways()) 2 else 0)).coerceIn(0, 3)
+  private fun prefKey(n: String) = n + (if (sideways()) "_l" else "_p")
 
-  /** أقصى تكبير مقبول: أفقياً قص خفيف، وعمودياً أكبر لأن الفيديو العريض صغير في الشاشة الطولية */
-  private fun cover(): Float {
-    val v = player?.videoSize ?: return 1f
-    val host = view.parent as? View ?: return 1f
-    if (v.width == 0 || v.height == 0 || host.width == 0 || host.height == 0) return 1f
-    val a = v.width.toFloat() / v.height
-    val s = host.width.toFloat() / host.height
-    return minOf(maxOf(a / s, s / a), if (sideways()) 1.35f else 1.9f)
+  // إطار الفيديو الداخلي في المشغل: نغيّر حجمه وحده فتبقى أزرار التحكم والترجمة بمكانها
+  private fun frame() = (0 until view.childCount).map { view.getChildAt(it) }
+    .filterIsInstance<AspectRatioFrameLayout>().firstOrNull()
+
+  private fun fitRect(): Pair<Float, Float>? {
+    val v = player?.videoSize ?: return null
+    if (v.width == 0 || v.height == 0 || view.width == 0 || view.height == 0) return null
+    val a = v.width * v.pixelWidthHeightRatio / v.height
+    val w = view.width.toFloat(); val h = view.height.toFloat()
+    return if (w / h > a) (h * a) to h else w to (w / a)
   }
 
-  // التكبير الحقيقي: نكبّر إطار الفيديو نفسه (أكبر من الشاشة ومتمركز) ونبقيه بنسبة أبعاده،
-  // أما "تمديد" فيملأ الشاشة كلها بتغيير النسبة
+  // الافتراضي: أفقياً نملأ الشاشة إن كان القص قليلاً، وعمودياً نبدأ بالعرض الكامل
+  private fun zoom(): Int = prefs.getInt(prefKey("zoom"), -1).takeIf { it >= 0 } ?: run {
+    val (fw, fh) = fitRect() ?: return 0
+    if (sideways() && maxOf(view.width / fw, view.height / fh) <= 1.4f) 100 else 0
+  }
+  private fun stretch() = prefs.getInt(prefKey("stretch"), 0)
+
+  /** التكبير: يكبّر الصورة بنسبتها حتى تملأ الشاشة (قص دون تشويه). التمدد: يسد الفراغ المتبقي مع تغيير الأبعاد */
   private fun applyLevel() {
-    val host = view.parent as? View ?: return
-    if (host.width == 0 || host.height == 0) return
-    val l = level()
-    val c = cover()
-    val z = when (l) { 1 -> 1 + (c - 1) / 2; 2 -> c; else -> 1f }
-    view.resizeMode = if (l == 3) AspectRatioFrameLayout.RESIZE_MODE_FILL else AspectRatioFrameLayout.RESIZE_MODE_FIT
-    val w = (host.width * z).toInt()
-    val h = (host.height * z).toInt()
-    val p = view.layoutParams
-    if (p == null || p.width != w || p.height != h)
-      view.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
+    val f = frame() ?: return
+    val (fw, fh) = fitRect() ?: run { f.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; return }
+    val cw = view.width.toFloat(); val ch = view.height.toFloat()
+    val s = 1 + zoom() / 100f * (maxOf(cw / fw, ch / fh) - 1)
+    var w = fw * s; var h = fh * s
+    val t = stretch() / 100f
+    w += t * (maxOf(cw, w) - w); h += t * (maxOf(ch, h) - h)
+    f.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+    val lp = FrameLayout.LayoutParams(w.toInt(), h.toInt(), Gravity.CENTER)
+    if (f.layoutParams.width != lp.width || f.layoutParams.height != lp.height) f.layoutParams = lp
   }
 
   private fun nextLevel() {
-    val n = (level() + 1) % 4
-    prefs.edit().putInt(key(), n).apply()
+    val presets = listOf(0 to 0, 50 to 0, 100 to 0, 0 to 100)
+    val n = (presets.indexOfFirst { it.first == zoom() && it.second == stretch() } + 1) % presets.size
+    prefs.edit().putInt(prefKey("zoom"), presets[n].first).putInt(prefKey("stretch"), presets[n].second).apply()
     applyLevel()
-    Toast.makeText(this, listOf("ملائم (العرض كاملاً)", "موسّع", "ملء (قص من الجانبين)", "تمديد كامل (يغيّر الأبعاد)")[n], Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, listOf("ملائم (العرض كاملاً)", "موسّع", "ملء (قص دون تشويه)", "تمديد كامل (يغيّر الأبعاد)")[n], Toast.LENGTH_SHORT).show()
+  }
+
+  private fun tune() {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 24, 40, 8) }
+    fun bar(label: String, now: Int, key: String) {
+      box.addView(TextView(this).apply { text = label; setPadding(0, 16, 0, 0) })
+      box.addView(SeekBar(this).apply {
+        max = 100; progress = now
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+          override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) {
+            if (user) { prefs.edit().putInt(prefKey(key), p).apply(); applyLevel() }
+          }
+          override fun onStartTrackingTouch(s: SeekBar) {}
+          override fun onStopTrackingTouch(s: SeekBar) {}
+        })
+      })
+    }
+    bar("التكبير (قص الأطراف دون تشويه)", zoom(), "zoom")
+    bar("التمدد (يملأ الفراغ لكنه يغيّر الأبعاد)", stretch(), "stretch")
+    val d = android.app.AlertDialog.Builder(this).setTitle("ضبط العرض").setView(box).setPositiveButton("تم", null).create()
+    d.show()
+    d.window?.setDimAmount(0f)  // لترى الصورة أثناء الضبط
   }
 
   override fun onConfigurationChanged(config: android.content.res.Configuration) {

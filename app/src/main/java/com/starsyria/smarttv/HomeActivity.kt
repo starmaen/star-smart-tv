@@ -141,7 +141,7 @@ class HomeActivity : Activity() {
       }
       1 -> choose("تشغيل الترجمة الذكية تلقائياً", "ai_auto", listOf("نعم", "لا"), listOf(true, false))
       2 -> pick("المشغل", listOf("أبعاد الصورة", "اتجاه الشاشة")) { n ->
-        if (n == 0) choose("الأبعاد", "scale", Screen.levels, listOf(0, 1, 2, 3))
+        if (n == 0) Toast.makeText(this, "اضبط العرض من زري ⛶ العرض و 🎚 ضبط داخل المشغل، ويُحفظ لكل وضع", Toast.LENGTH_LONG).show()
         else choose("الاتجاه", "landscape", listOf("تلقائي", "أفقي دائماً"), listOf(false, true))
       }
       3 -> ProviderMenu(this).show()
