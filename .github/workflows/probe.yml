@@ -1,14 +1,17 @@
 name: probe
 on: { push: { branches: [probe-archive] } }
+permissions: { contents: write }
 jobs:
   p:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - run: |
           q() { curl -s -G "https://archive.org/advancedsearch.php" --data-urlencode "q=$1" --data-urlencode "fl[]=identifier" --data-urlencode "fl[]=title" --data-urlencode "rows=5" --data-urlencode "output=json" | python3 -c 'import sys,json;d=json.load(sys.stdin)["response"];print(d["numFound"],[x.get("title") for x in d["docs"]][:4])'; }
-          echo A; q 'mediatype:movies AND collection:classic_tv'
+          (echo A; q 'mediatype:movies AND collection:classic_tv'
           echo A2; q 'mediatype:movies AND format:(MPEG4 OR "h.264") AND collection:classic_tv'
           echo B; q 'mediatype:movies AND licenseurl:(*publicdomain* OR *creativecommons*) AND (language:ara OR language:Arabic) AND (title:(مسلسل OR حلقة OR الحلقة) OR subject:(مسلسل OR series))'
           echo C; q 'mediatype:movies AND (language:ara OR language:Arabic) AND (title:مسلسل)'
           echo D; q 'collection:(classic_tv OR television OR tvseries OR classic_tv_commercials) AND mediatype:movies'
-          echo E; q 'mediatype:movies AND subject:("tv series") AND licenseurl:(*publicdomain* OR *creativecommons*)'
+          echo E; q 'mediatype:movies AND subject:("tv series") AND licenseurl:(*publicdomain* OR *creativecommons*)') > probe.txt 2>&1
+          git config user.name bot; git config user.email bot@x.y; git add probe.txt; git commit -qm result; git push
