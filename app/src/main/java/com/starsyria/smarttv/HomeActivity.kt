@@ -128,7 +128,7 @@ class HomeActivity : Activity() {
   }
 
   private fun settings() = pick("الإعدادات",
-    listOf("الترجمة", "الترجمة بالذكاء", "إعدادات المشغل", "مزوّدو الذكاء", "الباقات", "توفير الإنترنت", "حول")) { i ->
+    listOf("الترجمة", "الترجمة بالذكاء", "إعدادات المشغل", "مزوّدو الذكاء", "الباقات", "توفير الإنترنت", "التشغيل في الخلفية", "حول")) { i ->
     when (i) {
       0 -> pick("الترجمة", listOf("لغة الترجمة المفضلة", "حجم نص الترجمة الذكية", "لونه", "موقعه")) { n ->
         when (n) {
@@ -147,6 +147,7 @@ class HomeActivity : Activity() {
       3 -> ProviderMenu(this).show()
       4 -> browse(Playlist.LIVE, "packages")
       5 -> choose("توفير الإنترنت (أخف جودة وتخزين أكبر)", "saver", listOf("تشغيل", "إيقاف"), listOf(true, false))
+      6 -> choose("استمرار الصوت عند الخروج من التطبيق", "bg", listOf("تشغيل", "إيقاف"), listOf(true, false))
       else -> AlertDialog.Builder(this).setTitle("Star Smart TV").setMessage("Star Syria\nstarsyria2500@gmail.com").show()
     }
   }

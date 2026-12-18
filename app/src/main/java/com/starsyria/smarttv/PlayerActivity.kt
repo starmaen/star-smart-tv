@@ -51,6 +51,11 @@ class PlayerActivity : Activity() {
         super.onCreate(saved)
     referer = intent.getStringExtra("referer").orEmpty()
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    if (android.os.Build.VERSION.SDK_INT >= 33 && prefs.getBoolean("bg", true) && !prefs.getBoolean("asked_notif", false) &&
+        checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      prefs.edit().putBoolean("asked_notif", true).apply()
+      requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 11)
+    }
     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
     if (prefs.getBoolean("landscape", false)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     view = PlayerView(this).apply { setShowSubtitleButton(true) }
@@ -344,6 +349,17 @@ class PlayerActivity : Activity() {
 
   override fun onStart() {
     super.onStart()
+    val kept = player
+    if (kept != null && Background.detached && Background.owner == System.identityHashCode(this)) {
+      // عدنا إلى الشاشة والمشغّل ما زال يعمل: نكمل منه دون إعادة تحميل
+      Background.detached = false
+      Background.stopService(this)
+      kept.trackSelectionParameters = kept.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+      applyLevel()
+      return
+    }
+    player = null  // أي مشغّل قديم هنا أصبح محرَّراً
+    if (Background.detached) Background.releaseDetached(this)  // مشغّل شاشة أخرى لا يخصنا
     val renderers = object : DefaultRenderersFactory(this) {
       override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
           enableAudioTrackPlaybackParams: Boolean): AudioSink =
@@ -363,6 +379,10 @@ class PlayerActivity : Activity() {
       .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().apply {
         if (prefs.getBoolean("saver", true)) setBufferDurationsMs(30_000, 90_000, 4_000, 8_000)
       }.build())
+      .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+      .setHandleAudioBecomingNoisy(true)
+      .setWakeMode(C.WAKE_MODE_NETWORK)
       .build()
     player = p
     view.player = p
@@ -381,19 +401,47 @@ class PlayerActivity : Activity() {
     prepare()
   }
 
+  override fun onPause() {
+    val p = player
+    // نبدأ الخدمة وهذه الشاشة ما زالت ظاهرة، وهو الوقت المسموح به لبدء خدمة أمامية
+    if (p != null && !isFinishing && prefs.getBoolean("bg", true) && p.playWhenReady &&
+        p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE)
+      Background.start(this, p, Queue.items.getOrNull(current)?.name ?: "Star Smart TV")
+    super.onPause()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (Background.holding && !Background.detached) Background.stopService(this)
+  }
+
   override fun onDestroy() {
     caption.removeCallbacks(sleep)
+    if (Background.detached && Background.owner == System.identityHashCode(this) && isFinishing) {
+      Background.releaseDetached(this)  // مثلاً انتهى مؤقت النوم أثناء التشغيل في الخلفية
+      player = null
+    }
     super.onDestroy()
   }
 
   override fun onStop() {
     savePosition()
     caption.removeCallbacks(stalled)
-    player?.let {
+    val p = player
+    if (p != null && Background.holding && !isFinishing && prefs.getBoolean("bg", true)) {
+      // نكمل الصوت ونوقف فك الفيديو لتوفير البطارية
+      p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+      Background.detached = true
+      Background.owner = System.identityHashCode(this)
+      super.onStop()
+      return
+    }
+    p?.let {
       if (it.mediaItemCount > 0) position = if (it.isCurrentMediaItemLive) 0 else it.currentPosition
       it.release()
     }
     player = null
+    if (Background.holding) Background.stopService(this)
     super.onStop()
   }
 
