@@ -48,6 +48,7 @@ class MainActivity : Activity() {
       orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; background = Ui.background()
     }
     val bar = LinearLayout(this)
+    bar.addView(Ui.chip(this, "↩") { Screen.home(this) })
     listOf("مباشر", "أفلام", "مسلسلات").forEachIndexed { i, t ->
             val c = Ui.chip(this, t) { shelf = null; type = i; group = null; channel = null; filter() }
       tabs.add(c); bar.addView(c)

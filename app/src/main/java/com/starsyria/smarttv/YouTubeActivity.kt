@@ -27,7 +27,7 @@ class YouTubeActivity : Activity() {
       orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; background = Ui.background()
     }
     val bar = LinearLayout(this)
-    bar.addView(Ui.chip(this, "الرئيسية") { finish() })
+    bar.addView(Ui.chip(this, "↩ الرئيسية") { Screen.home(this) })
     listOf("مسلسلات عربية كاملة", "أفلام عربية كاملة", "أفلام أجنبية مترجمة", "مسلسلات أجنبية مترجمة",
       "دراما قصيرة مترجمة", "رسوم متحركة بالعربية").forEach { q -> bar.addView(Ui.chip(this, q) { find(q) }) }
     val input = EditText(this).apply {
@@ -50,9 +50,11 @@ class YouTubeActivity : Activity() {
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
         view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> Screen.web(v, Screen.level(this@YouTubeActivity)) }
         val button = Ui.chip(this@YouTubeActivity, "⛶ العرض") { Screen.next(this@YouTubeActivity); Screen.web(view, Screen.level(this@YouTubeActivity)) }
-        button.alpha = 0.55f
-        fit = button
-        root.addView(button, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL))
+        val group = LinearLayout(this@YouTubeActivity).apply {
+          addView(Ui.chip(this@YouTubeActivity, "↩ الرئيسية") { Screen.home(this@YouTubeActivity) }); addView(button); alpha = 0.6f
+        }
+        fit = group
+        root.addView(group, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL))
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         Screen.immersive(this@YouTubeActivity, true)
       }
