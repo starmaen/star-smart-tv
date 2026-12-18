@@ -56,6 +56,7 @@ class PlayerActivity : Activity() {
     view = PlayerView(this).apply { setShowSubtitleButton(true) }
     val bar = LinearLayout(this)
     fun add(label: String, action: () -> Unit) = bar.addView(Ui.chip(this, label) { action() })
+    add("↩ الرئيسية") { Screen.home(this) }
     add("☰ القائمة") {
       drawer.visibility = if (drawer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
       if (drawer.visibility == View.VISIBLE) drawer.requestFocus()
@@ -65,9 +66,6 @@ class PlayerActivity : Activity() {
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
     add("⛶ العرض") { nextLevel() }
     applyLevel()
-    view.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
-      if (r - l != or2 - ol || b - t != ob - ot) applyLevel()
-    }
     fun saverLabel() = if (prefs.getBoolean("saver", true)) "📶 توفير ✓" else "📶 توفير ✗"
     bar.addView(Ui.chip(this, saverLabel()) { chip ->
       val on = !prefs.getBoolean("saver", true)
@@ -98,6 +96,9 @@ class PlayerActivity : Activity() {
 
     val root = FrameLayout(this)
     root.addView(view)
+    root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+      if (r - l != or2 - ol || b - t != ob - ot) applyLevel()
+    }
     root.addView(drawer, FrameLayout.LayoutParams(Ui.px(this, 260), -1, Gravity.START).apply { topMargin = Ui.px(this@PlayerActivity, 56) })
     root.addView(scroll, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
     caption = TextView(this).apply {
@@ -114,34 +115,39 @@ class PlayerActivity : Activity() {
   // مستوى مستقل لكل وضع، ويُطبَّق على إطار الفيديو الحقيقي عبر أوضاع المشغل الأصلية
   private fun sideways() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
   private fun key() = if (sideways()) "scale_l" else "scale_p"
-  private fun level(): Int {
-    val general = prefs.getInt("scale", if (sideways()) 2 else 0)
-    return when (prefs.getInt(key(), general)) { 0 -> 0; 3 -> 2; else -> 1 }
-  }
+  private fun level() = prefs.getInt(key(), prefs.getInt("scale", if (sideways()) 2 else 0)).coerceIn(0, 3)
 
-  // "ملء" ذكي: يقص الأطراف فقط حين يكون القص قليلاً (حتى 35%)، وإلا يملأ العرض كاملاً
-  // دون قص النصوص، فيتلاءم مع أي شاشة عمودية أو أفقية صغيرة أو كبيرة
-  private fun cropOk(): Boolean {
-    val v = player?.videoSize ?: return false
-    if (v.width == 0 || v.height == 0 || view.width == 0 || view.height == 0) return false
+  /** أقصى تكبير مقبول: أفقياً قص خفيف، وعمودياً أكبر لأن الفيديو العريض صغير في الشاشة الطولية */
+  private fun cover(): Float {
+    val v = player?.videoSize ?: return 1f
+    val host = view.parent as? View ?: return 1f
+    if (v.width == 0 || v.height == 0 || host.width == 0 || host.height == 0) return 1f
     val a = v.width.toFloat() / v.height
-    val s = view.width.toFloat() / view.height
-    return maxOf(a / s, s / a) <= 1.35f
+    val s = host.width.toFloat() / host.height
+    return minOf(maxOf(a / s, s / a), if (sideways()) 1.35f else 1.9f)
   }
 
+  // التكبير الحقيقي: نكبّر إطار الفيديو نفسه (أكبر من الشاشة ومتمركز) ونبقيه بنسبة أبعاده،
+  // أما "تمديد" فيملأ الشاشة كلها بتغيير النسبة
   private fun applyLevel() {
-    view.resizeMode = when (level()) {
-      0 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-      2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-      else -> if (cropOk()) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-    }
+    val host = view.parent as? View ?: return
+    if (host.width == 0 || host.height == 0) return
+    val l = level()
+    val c = cover()
+    val z = when (l) { 1 -> 1 + (c - 1) / 2; 2 -> c; else -> 1f }
+    view.resizeMode = if (l == 3) AspectRatioFrameLayout.RESIZE_MODE_FILL else AspectRatioFrameLayout.RESIZE_MODE_FIT
+    val w = (host.width * z).toInt()
+    val h = (host.height * z).toInt()
+    val p = view.layoutParams
+    if (p == null || p.width != w || p.height != h)
+      view.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
   }
 
   private fun nextLevel() {
-    val n = (level() + 1) % 3
-    prefs.edit().putInt(key(), listOf(0, 2, 3)[n]).apply()
+    val n = (level() + 1) % 4
+    prefs.edit().putInt(key(), n).apply()
     applyLevel()
-    Toast.makeText(this, listOf("ملائم (الأصلي)", "ملء ذكي (يتلاءم مع الشاشة)", "تمديد كامل")[n], Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, listOf("ملائم (العرض كاملاً)", "موسّع", "ملء (قص من الجانبين)", "تمديد كامل (يغيّر الأبعاد)")[n], Toast.LENGTH_SHORT).show()
   }
 
   override fun onConfigurationChanged(config: android.content.res.Configuration) {

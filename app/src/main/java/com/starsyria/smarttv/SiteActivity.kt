@@ -37,7 +37,7 @@ class SiteActivity : Activity() {
       orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; background = Ui.background()
     }
     val bar = LinearLayout(this)
-    bar.addView(Ui.chip(this, "الرئيسية") { finish() })
+    bar.addView(Ui.chip(this, "↩ الرئيسية") { Screen.home(this) })
     bar.addView(Ui.chip(this, "◀ رجوع") { if (web.canGoBack()) web.goBack() })
     bar.addView(Ui.chip(this, "⟳ تحديث") { web.reload() })
     playChip = Ui.chip(this, "▶ تشغيل في مشغل التطبيق") { playPending() }
@@ -96,9 +96,11 @@ class SiteActivity : Activity() {
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
         view.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> Screen.web(v, Screen.level(this@SiteActivity)) }
         val button = Ui.chip(this@SiteActivity, "⛶ العرض") { Screen.next(this@SiteActivity); Screen.web(view, Screen.level(this@SiteActivity)) }
-        button.alpha = 0.55f
-        fit = button
-        root.addView(button, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL))
+        val group = LinearLayout(this@SiteActivity).apply {
+          addView(Ui.chip(this@SiteActivity, "↩ الرئيسية") { Screen.home(this@SiteActivity) }); addView(button); alpha = 0.6f
+        }
+        fit = group
+        root.addView(group, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL))
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         Screen.immersive(this@SiteActivity, true)
       }
