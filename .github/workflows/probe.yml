@@ -3,18 +3,11 @@ on: { push: { branches: [probe-archive] } }
 permissions: { contents: write }
 jobs:
   p:
+    if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: python3 probe.py
       - run: |
-          q() { curl -s -G "https://archive.org/advancedsearch.php" --data-urlencode "q=$1" --data-urlencode "fl[]=identifier" --data-urlencode "fl[]=title" --data-urlencode "rows=5" --data-urlencode "output=json" | python3 -c 'import sys,json;d=json.load(sys.stdin)["response"];print(d["numFound"],[x.get("title") for x in d["docs"]][:4])'; }
-          (q() { curl -s -G "https://archive.org/advancedsearch.php" --data-urlencode "q=$1" --data-urlencode "fl[]=title" --data-urlencode "sort[]=downloads desc" --data-urlencode "rows=12" --data-urlencode "output=json" | python3 -c 'import sys,json;d=json.load(sys.stdin)["response"];print(d["numFound"]);[print("  ",x.get("title")) for x in d["docs"]]'; }
-          V='mediatype:movies AND format:(MPEG4 OR "h.264") AND collection:classic_tv'
-          echo P1; q "$V AND licenseurl:*publicdomain*"
-          echo P2; q "$V AND title:(\"complete series\" OR \"season 1\" OR \"season one\" OR \"complete season\")"
-          echo P3; q "$V AND subject:(comedy OR drama OR western OR adventure OR sitcom) AND NOT subject:(news OR commercials OR sports OR talk)"
-          echo P4; q "$V AND subject:(cartoon OR animation OR kids OR children) AND NOT subject:(news OR commercials)"
-          echo P5; q 'mediatype:movies AND collection:(classic_tv_dramas OR classic_tv_comedies OR classic_tv_westerns OR classic_tv_scifi OR classic_tv_kids)'
-          echo P6; q 'collection:classic_tv AND creator:* AND mediatype:collection'
-) > probe.txt 2>&1
-          git config user.name bot; git config user.email bot@x.y; git add probe.txt; git commit -qm result; git push
+          git config user.name bot; git config user.email bot@x.y
+          git add probe.txt; git commit -qm result; git push
