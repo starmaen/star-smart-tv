@@ -316,7 +316,12 @@ class PlayerActivity : Activity() {
     }
         val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
       .setUserAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
-    if (referer.isNotBlank()) http.setDefaultRequestProperties(mapOf("Referer" to referer))
+    // ترويسات الموقع الأصلي (المرجع والكوكيز والمتصفح) حتى لا يرفض الخادم الطلب
+    val headers = HashMap<String, String>()
+    if (referer.isNotBlank()) headers["Referer"] = referer
+    intent.getStringExtra("cookie")?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
+    intent.getStringExtra("ua")?.takeIf { it.isNotBlank() }?.let { http.setUserAgent(it) }
+    if (headers.isNotEmpty()) http.setDefaultRequestProperties(headers)
     val p = ExoPlayer.Builder(this, renderers)
       .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(this).setDataSourceFactory(http))
       .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().apply {

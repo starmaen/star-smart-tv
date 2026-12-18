@@ -2,6 +2,7 @@ package com.starsyria.smarttv
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -21,8 +22,9 @@ class SiteActivity : Activity() {
   private var full: View? = null
   private var fit: View? = null
   private var fullDone: WebChromeClient.CustomViewCallback? = null
-  private var pending: String? = null
-  private var lastSeen = ""
+  private val found = LinkedHashSet<String>()
+  private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+  private val ads = Regex("(doubleclick|adserver|/ads?/|preroll|vast|imasdk|googlesyndication|analytics|banner)", RegexOption.IGNORE_CASE)
   private var siteName = ""
 
   @SuppressLint("SetJavaScriptEnabled")
@@ -38,9 +40,14 @@ class SiteActivity : Activity() {
     bar.addView(Ui.chip(this, "الرئيسية") { finish() })
     bar.addView(Ui.chip(this, "◀ رجوع") { if (web.canGoBack()) web.goBack() })
     bar.addView(Ui.chip(this, "⟳ تحديث") { web.reload() })
-    playChip = Ui.chip(this, "▶ تشغيل الفيديو") { playPending() }
+    playChip = Ui.chip(this, "▶ تشغيل في مشغل التطبيق") { playPending() }
     playChip.visibility = View.GONE
     bar.addView(playChip)
+    fun autoLabel() = if (prefs.getBoolean("site_auto", false)) "⚡ تلقائي ✓" else "⚡ تلقائي ✗"
+    bar.addView(Ui.chip(this, autoLabel()) { chip ->
+      prefs.edit().putBoolean("site_auto", !prefs.getBoolean("site_auto", false)).apply()
+      chip.text = autoLabel()
+    })
     title = TextView(this).apply {
       setTextColor(-1); textSize = 13f
       setPadding(Ui.px(context, 12), Ui.px(context, 8), Ui.px(context, 12), Ui.px(context, 8))
@@ -73,7 +80,12 @@ class SiteActivity : Activity() {
         return null
       }
 
+      override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) {
+        found.clear(); playChip.visibility = View.GONE
+      }
+
       override fun onPageFinished(v: WebView, url: String) {
+        scan()
         title.text = v.title?.take(60)?.ifBlank { siteName } ?: siteName
       }
     }
@@ -106,21 +118,44 @@ class SiteActivity : Activity() {
     return s.contains(".m3u8") || s.contains(".mpd") || s.contains(".mp4")
   }
 
+  // يقرأ روابط الفيديو المباشرة من عناصر video و source في الصفحة (وبعد انتظار تحميل المشغل)
+  private fun scan(times: Int = 6) {
+    if (times == 0) return
+    web.evaluateJavascript("(function(){var r=[];document.querySelectorAll('video,source').forEach(function(e){var s=e.currentSrc||e.src;if(s&&s.indexOf('http')==0)r.push(s)});return r.join('\\n')})()") { v ->
+      v?.trim('"')?.split("\\n")?.filter { it.startsWith("http") && !it.contains("blob:") }?.forEach { offer(it) }
+    }
+    web.postDelayed({ scan(times - 1) }, 3000)
+  }
+
   private fun offer(url: String) {
-    if (url == lastSeen) return
-    lastSeen = url
-    pending = url
-    runOnUiThread { playChip.visibility = View.VISIBLE }
+    if (ads.containsMatchIn(url) || !found.add(url)) return
+    runOnUiThread {
+      playChip.visibility = View.VISIBLE
+      playChip.text = if (found.size > 1) "▶ تشغيل في مشغل التطبيق (${found.size})" else "▶ تشغيل في مشغل التطبيق"
+      if (found.size == 1 && prefs.getBoolean("site_auto", false)) play(url)
+    }
   }
 
   private fun playPending() {
-    val url = pending ?: return
+    val all = found.toList().reversed()
+    when {
+      all.isEmpty() -> return
+      all.size == 1 -> play(all[0])
+      else -> AlertDialog.Builder(this).setTitle("اختر الرابط")
+        .setItems(all.map { Uri.parse(it).let { u -> (u.host ?: "") + "/…" + (u.lastPathSegment ?: "").takeLast(28) } }.toTypedArray()) { _, i -> play(all[i]) }
+        .show()
+    }
+  }
+
+  private fun play(url: String) {
     val pageUrl = web.url.orEmpty()
     val label = title.text?.toString()?.ifBlank { siteName } ?: siteName
     Queue.items = listOf(Item(label, "", url, Playlist.MOVIE))
     startActivity(Intent(this, PlayerActivity::class.java)
       .putExtra("index", 0)
-      .putExtra("referer", pageUrl))
+      .putExtra("referer", pageUrl)
+      .putExtra("cookie", CookieManager.getInstance().getCookie(url) ?: CookieManager.getInstance().getCookie(pageUrl))
+      .putExtra("ua", web.settings.userAgentString))
   }
 
   private fun go(text: String) {

@@ -34,7 +34,8 @@ object Screen {
   /** fillX و fillY: كم يلزم تكبير الفيديو في كل اتجاه ليبلغ حافتي الشاشة */
   fun apply(video: View, level: Int, fillX: Float, fillY: Float) {
     val cover = maxOf(fillX, fillY)
-    val even = when (level) { 1 -> 1 + (cover - 1) / 2; 2 -> cover; else -> 1f }
+    // "ملء" يقص فقط حين يكون القص قليلاً (حتى 35%)، وإلا يبقى الفيديو كاملاً دون قص
+    val even = when (level) { 1 -> 1 + (minOf(cover, 1.35f) - 1) / 2; 2 -> if (cover <= 1.35f) cover else 1f; else -> 1f }
     video.scaleX = if (level == 3) fillX else even
     video.scaleY = if (level == 3) fillY else even
   }
