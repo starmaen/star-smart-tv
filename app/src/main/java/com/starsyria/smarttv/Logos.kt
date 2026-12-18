@@ -17,9 +17,9 @@ object Logos {
   }
   private val failed = java.util.Collections.synchronizedSet(HashSet<String>())
 
-  fun bind(row: TextView, url: String) {
+  fun bind(row: TextView, url: String, sizeDp: Int = 44) {
     row.tag = url
-    val size = Ui.px(row.context, 44)
+    val size = Ui.px(row.context, sizeDp)
     fun show(b: Bitmap?) {
       // مربع فارغ بنفس الحجم حتى تبقى الأسماء مصطفة
       val d = if (b == null) android.graphics.drawable.ColorDrawable(0x22FF9F1C) else BitmapDrawable(row.resources, b)

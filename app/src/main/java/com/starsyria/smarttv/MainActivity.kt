@@ -15,6 +15,7 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
   private val freeList = "https://iptv-org.github.io/iptv/languages/ara.m3u"
+  private val foreignList = "https://iptv-org.github.io/iptv/languages/eng.m3u"
   private val smartList = "https://raw.githubusercontent.com/starmaen/star-smart-tv/main/smart/smart.m3u"
   private var all = listOf<Item>()
   private var shown = listOf<Item>()
@@ -171,11 +172,12 @@ class MainActivity : Activity() {
 
   private fun packages() {
     val a = saved()
-    val names = listOf("⭐ Smart (ثابتة)", "المجانية") + (0 until a.length()).map { a.getJSONObject(it).getString("name") } + "✏️ تعديل الحالية"
+    val names = listOf("⭐ Smart (ثابتة)", "قنوات عربية مجانية", "قنوات أجنبية مجانية") + (0 until a.length()).map { a.getJSONObject(it).getString("name") } + "✏️ تعديل الحالية"
     AlertDialog.Builder(this).setTitle("الباقات")
       .setItems(names.toTypedArray()) { _, i ->
         if (i == names.size - 1) { editPackage(); return@setItems }
-        prefs.edit().putString("active", if (i == 0) smartList else if (i == 1) freeList else a.getJSONObject(i - 2).getString("url")).apply()
+        val url = when (i) { 0 -> smartList; 1 -> freeList; 2 -> foreignList; else -> a.getJSONObject(i - 3).getString("url") }
+        prefs.edit().putString("active", url).apply()
         group = null; load(false)
       }
       .setPositiveButton("إضافة") { _, _ ->
@@ -380,7 +382,7 @@ class MainActivity : Activity() {
     list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, shown.map { it.name }) {
       override fun getView(i: Int, v: android.view.View?, p: android.view.ViewGroup) =
         (super.getView(i, v, p) as TextView).apply { setTextColor(0xFFFFE0B2.toInt()); background = Ui.glass(context); textSize = 15f; gravity = android.view.Gravity.CENTER_VERTICAL; Logos.bind(this, shown[i].logo.ifEmpty {
-          if (shown[i].url.startsWith("ia:")) "https://archive.org/services/img/" + shown[i].url.drop(3) else "" })
+          if (shown[i].url.startsWith("ia:")) "https://archive.org/services/img/" + shown[i].url.drop(3) else "" }, if (vod) 64 else 44)
           compoundDrawablePadding = Ui.px(context, 12)
           setCompoundDrawablesRelativeWithIntrinsicBounds(Icon(context, "play", 34), null, null, null) }
     }

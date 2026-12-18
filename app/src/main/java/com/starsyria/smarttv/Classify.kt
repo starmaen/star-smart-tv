@@ -17,8 +17,9 @@ object Classify {
   private val arabic = r("عربي|عربية|arab|\\bar\\b|مصر|egypt|سوري|خليج|لبنان|مغرب")
 
   fun section(i: Item) = when {
-    i.library == Archive.ARABIC -> 1
-    i.library == Archive.TRANSLATED -> 2
+    i.library == Archive.ARABIC || i.library == Archive.ARABIC_SERIES || i.library == Archive.ARABIC_PLAYS -> 1
+    i.library == Archive.TRANSLATED || i.library == Archive.TRANSLATED_SERIES -> 2
+    i.library == Archive.FOREIGN_PLAYS -> 3
     i.url.startsWith("ia:") -> 3
     translated.containsMatchIn("${i.group} ${i.name} ${i.tags}") -> 2
     arabic.containsMatchIn("${i.group} ${i.tags}") -> 1

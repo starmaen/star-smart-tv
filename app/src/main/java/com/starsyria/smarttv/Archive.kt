@@ -15,7 +15,11 @@ import java.util.concurrent.TimeUnit
 object Archive {
   const val ARABIC = "مكتبة الأفلام العربية"
   const val TRANSLATED = "مكتبة الأفلام الأجنبية المترجمة"
-  private const val CACHE = "archive_library_v3.json"
+  const val ARABIC_SERIES = "مكتبة المسلسلات العربية"
+  const val TRANSLATED_SERIES = "مكتبة المسلسلات الأجنبية المترجمة"
+  const val ARABIC_PLAYS = "مكتبة المسرحيات العربية"
+  const val FOREIGN_PLAYS = "مكتبة المسرحيات الأجنبية"
+  private const val CACHE = "archive_library_v4.json"
   private const val CACHE_MS = 12 * 3600_000L
 
   fun get(url: String): String {
@@ -27,12 +31,12 @@ object Archive {
   }
 
   private val ignore = RegexOption.IGNORE_CASE
-  private val junkTitle = Regex(
-    "(مسلسل|حلقة|الحلقة|الحلقه|الموسم|كرتون|انمي|أنمي|انيمي|مدبلج|مصحف|قرآن|القران|القرآن|قرءان|سورة|تراويح|خطب|خطبة|محاضرة|محاضرات|دروس|اغاني|أغاني|اغنية|أغنية|موسيقى|غناء|اناشيد|أناشيد|انشودة|أنشودة|بث مباشر|مباراة|مباريات|رياضة|سكس|إباحي|اباحي|عاري|porn|xxx|sex|ديدات|الزرقاوي|جهاد|أوبرا|اوبرا|opera|حفلة|حفلات|مهرجان|تلاوة|تلاوات|اذكار|أذكار|قراءة|تعلم|تعليم|وظائف|وصفات|طبخ|كليب|مقطع|مقاطع|لقطة|مشهد|مشاهد|تتر|برومو|إعلان|اعلان|ترند|تيك توك|يوتيوب|youtube|تحدي|فلوق|vlog|بودكاست|podcast|حصريا|اون لاين|egybest|ايجي بست|egydead|سينما 4|mycima|موقع|هتلر|نازي|hitler|nazi|القاعدة|الدولة الإسلامية|داعش|ولاية|السديس|الشريم|عبد الباسط|للاندونوسي|مراجعة|review|%|\\.com|\\.net|\\.club|www\\.|للغة|الاردية|انجليزي|إنجليزي|انكليزي|قصص الأنبياء|قصص الانبياء|رسول الله|غزوة|معركة|الثورة|درعا|السورية|الوباء|الاحتكار|كورونا|corona|covid|العولقي|العراق الاسلامية|تنظيم|براءة المسلمين|Enrique Iglesias|يا أماه|أثبتي|العقيدة|عقيدة|الفيلم الأعلى|كامل ومترجم|افلام اكشن جديدة|ماذا قال الغرب)",
-    ignore)
-  private val junkSubject = Regex(
-    "(quran|koran|lecture|sermon|debate|\\bmusic\\b|\\bsongs?\\b|nasheed|anime|cartoon|tv series|television series|season|episode|ramadan|porn|\\bsex\\b|adult|playlist|mixtape|podcast|\\bsinger\\b|\\bclip(s)?\\b|muhammad|bible|jesus|allah|islam|muslim|zionist|gaza|palestin|9/11|wtc|hitler|nazi|jihad|terror|\\bopera\\b|salome|turandot|carmen|\\bconcert\\b|\\breview\\b|trailer|teaser|\\bscene\\b|intro|\\bnews\\b|politics|اغاني|أغاني|اغنية|أغنية|موسيقى|غناء|تلاوة|قرآن|قران|قرءان|مصحف|خطبة|محاضرة|محاضرات|مسلسل|حلقة|حلقه|الموسم|كرتون|انمي|أنمي|أنيمي|مدبلج|رياضة|مباراة|سكس|إباحي|اباحي|جهاد|داعش|القاعدة|هتلر|نازي|أوبرا|اوبرا|أناشيد|اناشيد|قصص الأنبياء|عقيدة|دولة العراق)",
-    ignore)
+  private const val JUNK_TITLE = "كرتون|انمي|أنمي|انيمي|مدبلج|مصحف|قرآن|القران|القرآن|قرءان|سورة|تراويح|خطب|خطبة|محاضرة|محاضرات|دروس|اغاني|أغاني|اغنية|أغنية|موسيقى|غناء|اناشيد|أناشيد|انشودة|أنشودة|بث مباشر|مباراة|مباريات|رياضة|سكس|إباحي|اباحي|عاري|porn|xxx|sex|ديدات|الزرقاوي|جهاد|أوبرا|اوبرا|opera|حفلة|حفلات|مهرجان|تلاوة|تلاوات|اذكار|أذكار|قراءة|تعلم|تعليم|وظائف|وصفات|طبخ|كليب|مقطع|مقاطع|لقطة|مشهد|مشاهد|تتر|برومو|إعلان|اعلان|ترند|تيك توك|يوتيوب|youtube|تحدي|فلوق|vlog|بودكاست|podcast|حصريا|اون لاين|egybest|ايجي بست|egydead|سينما 4|mycima|موقع|هتلر|نازي|hitler|nazi|القاعدة|الدولة الإسلامية|داعش|ولاية|السديس|الشريم|عبد الباسط|للاندونوسي|مراجعة|review|%|\\.com|\\.net|\\.club|www\\.|للغة|الاردية|انجليزي|إنجليزي|انكليزي|قصص الأنبياء|قصص الانبياء|رسول الله|غزوة|معركة|الثورة|درعا|السورية|الوباء|الاحتكار|كورونا|corona|covid|العولقي|العراق الاسلامية|تنظيم|براءة المسلمين|Enrique Iglesias|يا أماه|أثبتي|العقيدة|عقيدة|الفيلم الأعلى|كامل ومترجم|افلام اكشن جديدة|ماذا قال الغرب"
+  private const val JUNK_SUBJECT = "quran|koran|lecture|sermon|debate|\\bmusic\\b|\\bsongs?\\b|nasheed|anime|cartoon|ramadan|porn|\\bsex\\b|adult|playlist|mixtape|podcast|\\bsinger\\b|\\bclip(s)?\\b|muhammad|bible|jesus|allah|islam|muslim|zionist|gaza|palestin|9/11|wtc|hitler|nazi|jihad|terror|\\bopera\\b|salome|turandot|carmen|\\bconcert\\b|\\breview\\b|trailer|teaser|\\bscene\\b|intro|\\bnews\\b|politics|اغاني|أغاني|اغنية|أغنية|موسيقى|غناء|تلاوة|قرآن|قران|قرءان|مصحف|خطبة|محاضرة|محاضرات|كرتون|انمي|أنمي|أنيمي|مدبلج|رياضة|مباراة|سكس|إباحي|اباحي|جهاد|داعش|القاعدة|هتلر|نازي|أوبرا|اوبرا|أناشيد|اناشيد|قصص الأنبياء|عقيدة|دولة العراق"
+  private val junkTitle = Regex("(مسلسل|حلقة|الحلقة|الحلقه|الموسم|$JUNK_TITLE)", ignore)
+  private val junkSeriesTitle = Regex("($JUNK_TITLE)", ignore)
+  private val junkSubject = Regex("(tv series|television series|season|episode|مسلسل|حلقة|حلقه|الموسم|$JUNK_SUBJECT)", ignore)
+  private val junkSeriesSubject = Regex("($JUNK_SUBJECT)", ignore)
   private val series = Regex(
     "(\\bS\\d{1,2}\\s?E\\d{1,3}\\b|\\bS\\d{2}\\b|\\bEP\\.?\\s*\\d+|episode|season|الحلقة|حلقة|الموسم|الحلقه|FullPack|treasure map)",
     ignore)
@@ -43,6 +47,11 @@ object Archive {
   private val egyptian = Regex("(egypt|مصري|مصرية|فيلم عربي|فيلم مصري|أفلام عربية|افلام عربية|سينما عربية|سينما مصرية)", ignore)
   private val translatedToArabic = Regex("مترجم(ة|ه)?\\s*(عربي|للعربية|للعربي|للغة العربية)", ignore)
   private val arabicFilmTitle = Regex("(فيلم|أفلام|افلام)\\s*(عربي|مصري)", ignore)
+  private val seriesWord = Regex("(مسلسل|مسلسلات)", ignore)
+  private val translatedWord = Regex("(مترجم|مترجمة|مترجمه|مدبلج|subbed|subtitled)", ignore)
+  private val playWord = Regex("(مسرحية|مسرحيات|مسرحيه)", ignore)
+  private val foreignPlayWord = Regex("(stage play|stage plays|one act play|one-act play|theatrical play|full play|theatre production|stage production|broadway play|shakespeare|hamlet|macbeth|othello|king lear|julius caesar|twelfth night|the tempest|merchant of venice|midsummer night|romeo and juliet|taming of the shrew|much ado|antony and cleopatra|richard iii|henry v|as you like it|winter's tale|measure for measure|comedy of errors|titus andronicus|cymbeline|all's well that ends well)", ignore)
+  private val playBad = Regex("(discussion|interview|featurette|trailer|documentary|lecture|class|analysis|audiobook|podcast|episode|review|scene|concert|opera|musical|striptease|burlesque|gentlemen|nude|naked|sex|adult|mystery science|double feature|rehearsal|gameplay|play-through|video game|walkthrough|presents|girls)", ignore)
 
   private fun baseOk(title: String, subject: String): Boolean {
     if (title.isBlank()) return false
@@ -65,6 +74,37 @@ object Archive {
     }
     if (egyptian.containsMatchIn(subject) && !foreignMarker.containsMatchIn(title)) return false
     return latin.containsMatchIn(title) || title.contains("فيلم")
+  }
+
+  private fun seriesBaseOk(title: String, subject: String): Boolean {
+    if (title.isBlank()) return false
+    val s = subject.trim().removePrefix("[").removeSuffix("]")
+    if (junkSeriesTitle.containsMatchIn(title) || junkSeriesSubject.containsMatchIn(title)) return false
+    if (junkSeriesSubject.containsMatchIn(s)) return false
+    return true
+  }
+
+  private fun arabicSeriesOk(title: String, subject: String): Boolean {
+    if (!seriesBaseOk(title, subject)) return false
+    return seriesWord.containsMatchIn(title) && !translatedWord.containsMatchIn(title)
+  }
+
+  private fun translatedSeriesOk(title: String, subject: String): Boolean {
+    if (!seriesBaseOk(title, subject)) return false
+    if (!translatedWord.containsMatchIn("$title $subject")) return false
+    return series.containsMatchIn(title) || seriesWord.containsMatchIn(title) ||
+      seriesWord.containsMatchIn(subject) || series.containsMatchIn(subject)
+  }
+
+  private fun arabicPlayOk(title: String, subject: String): Boolean {
+    if (!baseOk(title, subject)) return false
+    return playWord.containsMatchIn(title)
+  }
+
+  private fun foreignPlayOk(title: String, subject: String): Boolean {
+    if (!baseOk(title, subject)) return false
+    if (playBad.containsMatchIn("$title $subject")) return false
+    return foreignPlayWord.containsMatchIn("$title $subject")
   }
 
   /** تنفيذ استعلام بحث في archive.org وتحويل النتائج إلى عناصر مصنّفة */
@@ -128,8 +168,33 @@ object Archive {
   private val seriesBad = Regex("(commercial|campaign|election|\\bnews\\b|porn|\\bsex\\b|xxx)", ignore)
   private fun seriesOk(t: String, s: String) = t.isNotBlank() && !seriesBad.containsMatchIn("$t $s")
 
+  private val arabicSeriesQuery =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND title:(مسلسل OR مسلسلات) AND " +
+      "(language:ara OR subject:arabic OR subject:مصري OR subject:عربي OR subject:سوري OR subject:خليجي) AND " +
+      "NOT (title:(مترجم OR مترجمة OR مترجمه OR مدبلج OR قرآن OR مصحف OR خطبة OR محاضرة) OR subject:(quran OR lecture))"
+
+  private val translatedSeriesQuery =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND " +
+      "(title:(مترجم OR مترجمة OR مترجمه) OR subject:(مترجم OR مترجمة OR مترجمه)) AND " +
+      "(title:(مسلسل OR مسلسلات OR حلقة OR الحلقة OR الموسم OR S01 OR S02 OR S03 OR S04 OR S05) OR subject:(مسلسل OR \"tv series\" OR series)) AND " +
+      "NOT (title:(قرآن OR مصحف OR خطبة OR محاضرة OR أغاني OR اغاني OR كرتون OR انمي OR أنمي) OR subject:(quran OR lecture OR music OR anime OR cartoon))"
+
+  private val arabicPlaysQuery =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND title:(مسرحية OR مسرحيات OR مسرحيه) AND " +
+      "NOT (title:(مسلسل OR حلقة OR الحلقة OR الموسم OR قرآن OR مصحف OR خطبة OR محاضرة OR أغاني OR اغاني) OR subject:(quran OR lecture))"
+
+  private val foreignPlaysQuery =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND " +
+      "subject:(\"stage play\" OR \"stage plays\" OR \"one act play\" OR \"one-act play\" OR \"theatrical play\" OR \"full play\" OR \"theatre production\" OR \"stage production\" OR \"broadway play\" OR \"play (theatre)\") AND " +
+      "licenseurl:(*publicdomain* OR *creativecommons*)"
+
+  private val shakespearePlaysQuery =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND " +
+      "subject:(\"shakespeare\" OR \"william shakespeare\" OR \"shakespeare play\") AND " +
+      "licenseurl:(*publicdomain* OR *creativecommons*)"
+
   private fun fetchAll(): List<Item> {
-    val pool = Executors.newFixedThreadPool(6)
+    val pool = Executors.newFixedThreadPool(10)
     try {
       val tasks = listOf<Callable<List<Item>>>(
         Callable { search(arabicCollection, ARABIC, Playlist.MOVIE, 200) { t, s -> arabicOk(t, s, false) } },
@@ -137,9 +202,14 @@ object Archive {
         Callable { search(translatedSubtitles, TRANSLATED, Playlist.MOVIE, 200) { t, s -> translatedOk(t, s) } },
         Callable { search(translatedTitle, TRANSLATED, Playlist.MOVIE, 400) { t, s -> translatedOk(t, s) } },
         Callable { search(licensedFilms, "", Playlist.MOVIE, 500) { t, s -> baseOk(t, s) } },
-        Callable { search(publicDomainSeries, "مسلسلات كلاسيكية", Playlist.SERIES, 500) { t, s -> seriesOk(t, s) } }
+        Callable { search(publicDomainSeries, "مسلسلات كلاسيكية", Playlist.SERIES, 500) { t, s -> seriesOk(t, s) } },
+        Callable { search(arabicSeriesQuery, ARABIC_SERIES, Playlist.SERIES, 300) { t, s -> arabicSeriesOk(t, s) } },
+        Callable { search(translatedSeriesQuery, TRANSLATED_SERIES, Playlist.SERIES, 400) { t, s -> translatedSeriesOk(t, s) } },
+        Callable { search(arabicPlaysQuery, ARABIC_PLAYS, Playlist.MOVIE, 200) { t, s -> arabicPlayOk(t, s) } },
+        Callable { search(foreignPlaysQuery, FOREIGN_PLAYS, Playlist.MOVIE, 200) { t, s -> foreignPlayOk(t, s) } },
+        Callable { search(shakespearePlaysQuery, FOREIGN_PLAYS, Playlist.MOVIE, 200) { t, s -> foreignPlayOk(t, s) } }
       )
-      val results = pool.invokeAll(tasks, 110, TimeUnit.SECONDS).map { f ->
+      val results = pool.invokeAll(tasks, 120, TimeUnit.SECONDS).map { f ->
         runCatching { if (f.isCancelled) emptyList() else f.get() }.getOrDefault(emptyList())
       }
       val main = results[0] + results[1] + results[2] + results[3]
@@ -147,7 +217,7 @@ object Archive {
       val classics = results[4].filter { it.url !in taken }.map {
         it.copy(library = if (it.group == "منوعات") "أفلام كلاسيكية" else "أفلام ${it.group}")
       }
-      return (main + classics + results[5]).distinctBy { it.url }
+      return (main + classics + results[5] + results[6] + results[7] + results[8] + results[9] + results[10]).distinctBy { it.url }
     } finally {
       pool.shutdownNow()
     }
