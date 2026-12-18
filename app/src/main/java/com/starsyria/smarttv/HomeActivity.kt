@@ -25,23 +25,26 @@ class HomeActivity : Activity() {
       setPadding(dp(10), dp(8), dp(10), dp(16))
     }
     val head = FrameLayout(this)
-    head.addView(Header(this), FrameLayout.LayoutParams(-1, dp(176)))
+    head.addView(Header(this), FrameLayout.LayoutParams(-1, -1))
     head.addView(Ui.chip(this, "☰") { settings() }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
-    page.addView(head)
+    page.addView(head, LinearLayout.LayoutParams(-1, 0, 2.6f).apply { height = 0 })
+    head.minimumHeight = dp(120)
+    // الارتفاعات نسب من الشاشة فتلائم أي حجم، وعلى الشاشات الصغيرة جداً يبقى تمرير بسيط
     fun row(height: Int, vararg tiles: View) = LinearLayout(this).also { r ->
-      tiles.forEach { r.addView(it, LinearLayout.LayoutParams(0, dp(height), 1f).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }) }
-      page.addView(r)
+      tiles.forEach { r.addView(it, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }) }
+      r.minimumHeight = dp(height * 55 / 100)
+      page.addView(r, LinearLayout.LayoutParams(-1, 0, height / 100f))
     }
-    row(150, tile("live", "قنوات مباشرة", "رياضة · أخبار · أطفال", 68) { browse(Playlist.LIVE) })
-    row(140, tile("movie", "أفلام", "عربية وأجنبية") { browse(Playlist.MOVIE) },
+    row(110, tile("live", "قنوات مباشرة", "رياضة · أخبار · أطفال", 68) { browse(Playlist.LIVE) })
+    row(150, tile("movie", "أفلام", "عربية وأجنبية") { browse(Playlist.MOVIE) },
       tile("series", "مسلسلات", "حسب القسم والنوع") { browse(Playlist.SERIES) })
-    row(140, tile("youtube", "يوتيوب", "تصنيفات وبحث") { youtube() },
+    row(150, tile("youtube", "يوتيوب", "تصنيفات وبحث") { youtube() },
       tile("web", "المواقع", "رياضة · أخبار · فن") { siteCats() })
-    row(96, tile("fav", "المفضلة", "اضغط مطولاً على قناة", 44) { browse(Playlist.LIVE, "fav") },
+    row(100, tile("fav", "المفضلة", "اضغط مطولاً على قناة", 44) { browse(Playlist.LIVE, "fav") },
       tile("recent", "الأخيرة", "آخر ما شاهدت", 44) { browse(Playlist.LIVE, "recent") })
-    row(96, tile("pack", "الباقات", "إضافة وتعديل وتحديث", 44) { browse(Playlist.LIVE, "packages") })
+    row(100, tile("pack", "الباقات", "إضافة وتعديل وتحديث", 44) { browse(Playlist.LIVE, "packages") })
     setContentView(ScrollView(this).apply {
-      background = Ui.background(); fitsSystemWindows = true; addView(page)
+      background = Ui.background(); fitsSystemWindows = true; isFillViewport = true; addView(page, FrameLayout.LayoutParams(-1, -1))
     })
   }
 
@@ -157,6 +160,11 @@ private class Header(c: Context) : View(c) {
   override fun onDraw(canvas: Canvas) {
     val d = resources.displayMetrics.density
     val x = width / 2f
+    // التصميم الأصلي ارتفاعه 176dp وعرضه 330dp، ويتكيف مع المساحة المتاحة
+    val k = minOf(height / (176 * d), width / (330 * d), 1.6f)
+    canvas.save()
+    canvas.translate(0f, (height - 176 * d * k) / 2f)
+    canvas.scale(k, k, x, 0f)
     val y = 112 * d
     val glow = Paint().apply { shader = RadialGradient(x, y, 130 * d, 0x55FF8A00, 0, Shader.TileMode.CLAMP) }
     canvas.drawCircle(x, y, 130 * d, glow)
@@ -175,6 +183,7 @@ private class Header(c: Context) : View(c) {
     p.setShadowLayer(18 * d, 0f, 0f, p.color)
     canvas.drawPath(star, p)
     p.clearShadowLayer()
+    canvas.restore()
     p.textSize = 11 * d; p.letterSpacing = 0.4f
     canvas.drawText("STAR SYRIA", x, 168 * d, p)
   }

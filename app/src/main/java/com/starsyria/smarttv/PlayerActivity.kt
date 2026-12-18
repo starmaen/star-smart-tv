@@ -65,6 +65,9 @@ class PlayerActivity : Activity() {
     add("الجودة") { tracks("الجودة", C.TRACK_TYPE_VIDEO) }
     add("⛶ العرض") { nextLevel() }
     applyLevel()
+    view.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+      if (r - l != or2 - ol || b - t != ob - ot) applyLevel()
+    }
     fun saverLabel() = if (prefs.getBoolean("saver", true)) "📶 توفير ✓" else "📶 توفير ✗"
     bar.addView(Ui.chip(this, saverLabel()) { chip ->
       val on = !prefs.getBoolean("saver", true)
@@ -116,16 +119,29 @@ class PlayerActivity : Activity() {
     return when (prefs.getInt(key(), general)) { 0 -> 0; 3 -> 2; else -> 1 }
   }
 
+  // "ملء" ذكي: يقص الأطراف فقط حين يكون القص قليلاً (حتى 35%)، وإلا يملأ العرض كاملاً
+  // دون قص النصوص، فيتلاءم مع أي شاشة عمودية أو أفقية صغيرة أو كبيرة
+  private fun cropOk(): Boolean {
+    val v = player?.videoSize ?: return false
+    if (v.width == 0 || v.height == 0 || view.width == 0 || view.height == 0) return false
+    val a = v.width.toFloat() / v.height
+    val s = view.width.toFloat() / view.height
+    return maxOf(a / s, s / a) <= 1.35f
+  }
+
   private fun applyLevel() {
-    view.resizeMode = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT,
-      AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)[level()]
+    view.resizeMode = when (level()) {
+      0 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+      2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+      else -> if (cropOk()) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
   }
 
   private fun nextLevel() {
     val n = (level() + 1) % 3
     prefs.edit().putInt(key(), listOf(0, 2, 3)[n]).apply()
     applyLevel()
-    Toast.makeText(this, listOf("ملائم (الأصلي)", "ملء الشاشة (قص الأطراف)", "تمديد كامل")[n], Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, listOf("ملائم (الأصلي)", "ملء ذكي (يتلاءم مع الشاشة)", "تمديد كامل")[n], Toast.LENGTH_SHORT).show()
   }
 
   override fun onConfigurationChanged(config: android.content.res.Configuration) {
@@ -311,6 +327,7 @@ class PlayerActivity : Activity() {
     view.player = p
     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setPreferredTextLanguage(prefs.getString("sublang", "ar")).setForceLowestBitrate(prefs.getBoolean("saver", true)).build()
     p.addListener(object : Player.Listener {
+      override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) { applyLevel() }
       override fun onPlaybackStateChanged(state: Int) {
         caption.removeCallbacks(stalled)
         if (state == Player.STATE_BUFFERING) caption.postDelayed(stalled, 25_000)

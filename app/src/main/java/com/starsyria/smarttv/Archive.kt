@@ -120,15 +120,26 @@ object Archive {
       "collection:(feature_films OR SciFi_Horror OR Film_Noir OR Comedy_Films OR silent_films OR animationandcartoons OR classic_cartoons) AND " +
       "licenseurl:(*publicdomain* OR *creativecommons*)"
 
+  // مسلسلات كلاسيكية من أرشيف الإنترنت، ومسلسلات عربية برخصة مفتوحة صريحة فقط
+  private val classicSeries =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND collection:classic_tv"
+  private val openArabicSeries =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND licenseurl:(*publicdomain* OR *creativecommons*) AND " +
+      "(language:ara OR language:Arabic) AND (title:(مسلسل OR حلقة OR الحلقة) OR subject:(مسلسل OR series))"
+  private val seriesBad = Regex("(quran|قرآن|قران|مصحف|تلاوة|porn|\\bsex\\b|سكس|إباحي|اباحي|xxx)", ignore)
+  private fun seriesOk(t: String, s: String) = t.isNotBlank() && !seriesBad.containsMatchIn("$t $s")
+
   private fun fetchAll(): List<Item> {
-    val pool = Executors.newFixedThreadPool(5)
+    val pool = Executors.newFixedThreadPool(6)
     try {
       val tasks = listOf<Callable<List<Item>>>(
         Callable { search(arabicCollection, ARABIC, Playlist.MOVIE, 200) { t, s -> arabicOk(t, s, false) } },
         Callable { search(arabicSubject, ARABIC, Playlist.MOVIE, 300) { t, s -> arabicOk(t, s, true) } },
         Callable { search(translatedSubtitles, TRANSLATED, Playlist.MOVIE, 200) { t, s -> translatedOk(t, s) } },
         Callable { search(translatedTitle, TRANSLATED, Playlist.MOVIE, 400) { t, s -> translatedOk(t, s) } },
-        Callable { search(licensedFilms, "", Playlist.MOVIE, 500) { t, s -> baseOk(t, s) } }
+        Callable { search(licensedFilms, "", Playlist.MOVIE, 500) { t, s -> baseOk(t, s) } },
+        Callable { search(classicSeries, "مسلسلات كلاسيكية", Playlist.SERIES, 300) { t, s -> seriesOk(t, s) } },
+        Callable { search(openArabicSeries, ARABIC, Playlist.SERIES, 200) { t, s -> seriesOk(t, s) } }
       )
       val results = pool.invokeAll(tasks, 110, TimeUnit.SECONDS).map { f ->
         runCatching { if (f.isCancelled) emptyList() else f.get() }.getOrDefault(emptyList())
@@ -138,7 +149,7 @@ object Archive {
       val classics = results[4].filter { it.url !in taken }.map {
         it.copy(library = if (it.group == "منوعات") "أفلام كلاسيكية" else "أفلام ${it.group}")
       }
-      return (main + classics).distinctBy { it.url }
+      return (main + classics + results[5] + results[6]).distinctBy { it.url }
     } finally {
       pool.shutdownNow()
     }
