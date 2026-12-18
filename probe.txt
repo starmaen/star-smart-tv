@@ -1,0 +1,53 @@
+P1 publicdomain = 2231
+   The Lone Ranger TV Show
+   Bonanza public domain episodes
+   Enter the Lone Ranger
+   The Adventures of Sherlock Holmes (1954)
+   Lucy meets John Wayne
+   Jackie Gleason on "Cavalcade of Stars"
+   "You Bet Your Life" With Groucho Marx
+   Tate (TV Series 1960)
+   Beverly Hillbillies Ep01 The Clampetts Strike Oil
+   1960 Presidential Campaign Election Commercials
+   Beverly Hillbillies : Home For Christmas
+   The Beverly Hillbillies : The Servants
+P2 complete series = 290
+   Green Acres Complete Series
+   UFO. (Complete Series)
+   Space 1999 (Complete Series 1)
+   MTV's Downtown Complete Season 1 (1999)
+   Agatha Christie's Miss Marple (1984 - 92) Complete Series
+   1990 Keeping Up Appearances Complete Series
+   Celebrity DeathMatch Season 1-6
+   Alias Smith And Jones (1971-1973) - Complete Series
+   Leave It to Beaver (The Complete Series) [1957 - 1963]
+   Space 1999 (Complete Series 2)
+   Saved By The Bell complete series
+   The Bill complete series 1 to 26
+P3 genres = 2078
+   Enter the Lone Ranger
+   Space 1999 (Complete Series 1)
+   The Benny Hill Show
+   Agatha Christie's Miss Marple (1984 - 92) Complete Series
+   26 Men - Dead Man in Tucson
+   The Prisoner TV Series
+   The Christmas Carol (as told by Vincent Price)
+   Leave It to Beaver (The Complete Series) [1957 - 1963]
+   ON THE BUSES (1969-73) (Full Series)
+   Space 1999 (Complete Series 2)
+   Saved By The Bell complete series
+   ''The Lone Ranger'' - The Legion of Old Timers
+P4 kids = 182
+   Wishbone (TV Series 1995–1998) REMASTERED
+   1954 Episode of "The Pinky Lee Show" (Classic TV)
+   Duckman The Complete Series
+   The Hypnotic Eye episode 10
+   Home Movies Cartoon Series
+   Defenders Of The Earth Season 1
+   Watch with Mother - Bill and Ben: The Flowerpot Men (The Potato Man)
+   The Groovie Goolies Archive
+   Watch With Mother - The Woodentops (Horseshoe)
+   The Adventures of Pete & Pete (1989) [Complete Series + Extras]
+   All My Children 1988 Jan thru April (Ty St. Nick)
+   ALL MY CHILDREN 1990 #1 Jan 02 thru August 14 - 16.9 GB
+P5 subcollections = 0
