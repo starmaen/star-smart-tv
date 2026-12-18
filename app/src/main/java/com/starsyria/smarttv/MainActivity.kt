@@ -159,7 +159,7 @@ class MainActivity : Activity() {
     val typed = search.text.toString()
     if (typed.isNotBlank() || type == Playlist.LIVE) return typed
     val kind = if (type == Playlist.MOVIE) "أفلام" else "مسلسلات"
-    val lang = when (section) { 1 -> "عربية"; 2, 3 -> "أجنبية مترجمة"; else -> "" }
+    val lang = when (section) { 1 -> "عربية"; 2, 3 -> "أجنبية مترجمة"; 4 -> "أجنبية"; else -> "" }
     return "$kind ${genre.orEmpty()} $lang كاملة"
   }
 

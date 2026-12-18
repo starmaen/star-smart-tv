@@ -19,7 +19,8 @@ object Archive {
   const val TRANSLATED_SERIES = "مكتبة المسلسلات الأجنبية المترجمة"
   const val ARABIC_PLAYS = "مكتبة المسرحيات العربية"
   const val FOREIGN_PLAYS = "مكتبة المسرحيات الأجنبية"
-  private const val CACHE = "archive_library_v4.json"
+  const val WESTERN = "مكتبة أفلام الغرب الأمريكي (كاوبوي)"
+  private const val CACHE = "archive_library_v5.json"
   private const val CACHE_MS = 12 * 3600_000L
 
   fun get(url: String): String {
@@ -50,6 +51,7 @@ object Archive {
   private val seriesWord = Regex("(مسلسل|مسلسلات)", ignore)
   private val translatedWord = Regex("(مترجم|مترجمة|مترجمه|مدبلج|subbed|subtitled)", ignore)
   private val playWord = Regex("(مسرحية|مسرحيات|مسرحيه)", ignore)
+  private val westernWord = Regex("(western|cowboy|cowboys|wild west|gunslinger|spaghetti western|american western|classic western|cavalry|frontier|ranch)", ignore)
   private val foreignPlayWord = Regex("(stage play|stage plays|one act play|one-act play|theatrical play|full play|theatre production|stage production|broadway play|shakespeare|hamlet|macbeth|othello|king lear|julius caesar|twelfth night|the tempest|merchant of venice|midsummer night|romeo and juliet|taming of the shrew|much ado|antony and cleopatra|richard iii|henry v|as you like it|winter's tale|measure for measure|comedy of errors|titus andronicus|cymbeline|all's well that ends well)", ignore)
   private val playBad = Regex("(discussion|interview|featurette|trailer|documentary|lecture|class|analysis|audiobook|podcast|episode|review|scene|concert|opera|musical|striptease|burlesque|gentlemen|nude|naked|sex|adult|mystery science|double feature|rehearsal|gameplay|play-through|video game|walkthrough|presents|girls)", ignore)
 
@@ -105,6 +107,11 @@ object Archive {
     if (!baseOk(title, subject)) return false
     if (playBad.containsMatchIn("$title $subject")) return false
     return foreignPlayWord.containsMatchIn("$title $subject")
+  }
+
+  private fun westernOk(title: String, subject: String): Boolean {
+    if (!baseOk(title, subject)) return false
+    return westernWord.containsMatchIn("$title $subject")
   }
 
   /** تنفيذ استعلام بحث في archive.org وتحويل النتائج إلى عناصر مصنّفة */
@@ -193,6 +200,21 @@ object Archive {
       "subject:(\"shakespeare\" OR \"william shakespeare\" OR \"shakespeare play\") AND " +
       "licenseurl:(*publicdomain* OR *creativecommons*)"
 
+  private val westernQuery =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND " +
+      "collection:(feature_films OR SciFi_Horror OR Film_Noir OR Comedy_Films OR silent_films OR classic_tv) AND " +
+      "(subject:(western OR \"western film\" OR \"western movie\" OR cowboy OR cowboys OR \"wild west\" OR \"american western\" OR \"classic western\" OR \"spaghetti western\") OR " +
+      "title:(western OR cowboy OR cowboys OR \"wild west\")) AND " +
+      "NOT (title:(مسلسل OR حلقة OR الحلقة OR الموسم OR قرآن OR مصحف OR خطبة OR محاضرة OR اغاني OR أغاني OR كرتون OR انمي OR أنمي) OR " +
+      "subject:(quran OR lecture OR music OR anime OR cartoon OR \"tv series\" OR series))"
+
+  private val westernQuery2 =
+    "mediatype:movies AND format:(MPEG4 OR \"h.264\") AND " +
+      "subject:(\"western film\" OR \"western movie\" OR \"classic western\" OR \"american western\" OR \"spaghetti western\" OR \"wild west\" OR \"cowboy movie\") AND " +
+      "licenseurl:(*publicdomain* OR *creativecommons*) AND " +
+      "NOT (title:(مسلسل OR حلقة OR الحلقة OR الموسم OR قرآن OR مصحف OR خطبة OR محاضرة OR اغاني OR أغاني OR كرتون OR انمي OR أنمي) OR " +
+      "subject:(quran OR lecture OR music OR anime OR cartoon OR \"tv series\" OR series))"
+
   private fun fetchAll(): List<Item> {
     val pool = Executors.newFixedThreadPool(10)
     try {
@@ -207,7 +229,9 @@ object Archive {
         Callable { search(translatedSeriesQuery, TRANSLATED_SERIES, Playlist.SERIES, 400) { t, s -> translatedSeriesOk(t, s) } },
         Callable { search(arabicPlaysQuery, ARABIC_PLAYS, Playlist.MOVIE, 200) { t, s -> arabicPlayOk(t, s) } },
         Callable { search(foreignPlaysQuery, FOREIGN_PLAYS, Playlist.MOVIE, 200) { t, s -> foreignPlayOk(t, s) } },
-        Callable { search(shakespearePlaysQuery, FOREIGN_PLAYS, Playlist.MOVIE, 200) { t, s -> foreignPlayOk(t, s) } }
+        Callable { search(shakespearePlaysQuery, FOREIGN_PLAYS, Playlist.MOVIE, 200) { t, s -> foreignPlayOk(t, s) } },
+        Callable { search(westernQuery, WESTERN, Playlist.MOVIE, 300) { t, s -> westernOk(t, s) } },
+        Callable { search(westernQuery2, WESTERN, Playlist.MOVIE, 300) { t, s -> westernOk(t, s) } }
       )
       val results = pool.invokeAll(tasks, 120, TimeUnit.SECONDS).map { f ->
         runCatching { if (f.isCancelled) emptyList() else f.get() }.getOrDefault(emptyList())
@@ -217,7 +241,7 @@ object Archive {
       val classics = results[4].filter { it.url !in taken }.map {
         it.copy(library = if (it.group == "منوعات") "أفلام كلاسيكية" else "أفلام ${it.group}")
       }
-      return (main + classics + results[5] + results[6] + results[7] + results[8] + results[9] + results[10]).distinctBy { it.url }
+      return (main + classics + results[5] + results[6] + results[7] + results[8] + results[9] + results[10] + results[11] + results[12]).distinctBy { it.url }
     } finally {
       pool.shutdownNow()
     }
