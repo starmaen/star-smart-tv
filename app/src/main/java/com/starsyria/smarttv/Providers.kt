@@ -79,8 +79,18 @@ object Providers {
     return if (detail.isEmpty()) "$base [$where]" else "$base: $detail [$where]"
   }
 
+    /** https إلزامي لكل عنوان خارجي، وhttp مسموح للخوادم المحلية فقط (faster-whisper محلي) */
   private fun checkHttps(url: String) {
-    if (!url.startsWith("https://")) error("العنوان يجب أن يبدأ بـ https")
+    if (url.startsWith("https://")) return
+    if (url.startsWith("http://")) {
+      val host = url.removePrefix("http://").substringBefore('/').substringBefore(':').lowercase()
+      val local = host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2" || host == "::1" ||
+        host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172.16.") ||
+        host.startsWith("172.17.") || host.startsWith("172.18.") || host.startsWith("172.19.") ||
+        host.startsWith("172.2") || host.startsWith("172.30.") || host.startsWith("172.31.")
+      if (local) return
+    }
+    error("العنوان يجب أن يبدأ بـ https (يُسمح بـ http للخوادم المحلية فقط)")
   }
 
   /** يوحّد عنوان المنصة: يزيل ما يلصقه المستخدم من مسارات كاملة ويضيف /v1 إن كتب الدومين فقط */
@@ -197,11 +207,10 @@ object Providers {
         val src = if (test) "Hello" else text
         if (src.isEmpty()) "" else chat(p, model, "$PROMPT\n\n$src", readMs)
       }
-      "fasterwhisper" -> {
-        // مزوّد محلي أسرع ومجاني: faster-whisper يخدم نفس واجهة OpenAI /audio/transcriptions مع نموذج من حقل stt
-        val text = try { transcribe(p, wav, readMs) } catch (e: ApiError) { throw ApiError(e.code, "تفريغ الصوت: ${e.message}") }
-        val src = if (test) "Hello" else text
-        if (src.isEmpty()) "" else chat(p, model, "$PROMPT\n\n$src", readMs)
+            "fasterwhisper" -> {
+        // خادم faster-whisper المحلي يخدم /audio/transcriptions فقط ولا يملك /chat/completions،
+        // فهو مصدر تفريغ لا مترجم: transcribeAny يأخذ منه النص ثم يترجمه Gemini أو مزوّد نصي
+        throw ApiError(0, "faster-whisper للتفريغ فقط: يُستخدم تلقائياً لتحويل الصوت إلى نص ثم يترجم Gemini أو مزوّد نصي (text)")
       }
       else -> chat(p, model, JSONArray().put(JSONObject().put("type", "text").put("text", PROMPT))
         .put(JSONObject().put("type", "input_audio")
@@ -223,15 +232,23 @@ object Providers {
       if (e is ApiError && (e.code == 401 || e.code == 403 || e.code == 0)) return false to "❌ ${e.message}"
       sb.append("⚠️ تعذّر جلب القائمة (لا يمنع العمل): ${e.message}\n")
     }
-    val ms = modelList(p)
+        val ms = modelList(p).ifEmpty {
+      if (p.optString("type") == "fasterwhisper" && p.optString("stt").isNotBlank()) listOf(p.optString("stt")) else emptyList()
+    }
     if (ms.isEmpty()) return false to (sb.toString() + "❌ لم يُختر أي نموذج. اختر «جلب النماذج».").trim()
     val silence = LiveTranslator.wav(ByteArray(32000), 16000)
     var ok = false
     for (m in ms) {
       cooldown.remove(idOf(p, m))
-      try {
-        translateOne(p, m, silence, true, 45000)
-        sb.append("✅ ").append(m).append(": يعمل\n"); ok = true
+            try {
+        if (p.optString("type") == "fasterwhisper") {
+          // خادم تفريغ محلي: نجاح التفريغ وحده يعني أنه يعمل (لا يملك /chat/completions)
+          transcribe(p, silence, 45000)
+          sb.append("✅ ").append(m).append(": التفريغ يعمل\n"); ok = true
+        } else {
+          translateOne(p, m, silence, true, 45000)
+          sb.append("✅ ").append(m).append(": يعمل\n"); ok = true
+        }
       } catch (e: Exception) {
         val textOk = runCatching { textPing(p, m) }.isSuccess
         sb.append("❌ ").append(m).append(": ")
@@ -243,8 +260,10 @@ object Providers {
   }
 
   /** المزوّدون المشغّلون والجاهزون للترجمة، الأساسي أولاً ثم من نجح فحصه */
-  fun ready(c: Context): List<JSONObject> = list(c).filter {
-    it.optBoolean("on") && (it.optString("type") != "gemini" || it.optString("key").isNotEmpty())
+    fun ready(c: Context): List<JSONObject> = list(c).filter {
+    it.optBoolean("on") &&
+      (it.optString("type") != "gemini" || it.optString("key").isNotEmpty()) &&
+      (it.optString("type") !in setOf("whisper", "fasterwhisper") || it.optString("stt").isNotBlank())
   }
 
   private fun coolFor(e: Exception): Long = when ((e as? ApiError)?.code) {
@@ -257,8 +276,10 @@ object Providers {
   /** تفريغ الصوت إلى نص بأول مصدر صالح: مزوّد Whisper أو Gemini (للمزوّدين النصيين) */
   fun transcribeAny(c: Context, wav: ByteArray): String {
     val now = System.currentTimeMillis()
-        val sources = ready(c).filter { it.optString("type") == "gemini" ||
-        (it.optString("type") in setOf("whisper", "fasterwhisper") && it.optString("stt").isNotBlank()) }
+            val sources = ready(c).filter {
+      it.optString("type") == "gemini" ||
+        (it.optString("type") in setOf("whisper", "fasterwhisper") && it.optString("stt").isNotBlank())
+    }
     if (sources.isEmpty()) error("المزوّد النصي يحتاج مصدراً لتفريغ الصوت: أضف مزوّد Whisper (مثل Groq) أو فعّل Gemini")
     val live = sources.filter { (cooldown[idOf(it, "stt")] ?: 0L) <= now }
     val errors = ArrayList<String>()
@@ -292,7 +313,12 @@ object Providers {
     val errors = ArrayList<String>()
     var transcript: String? = null
     for ((p, m) in (if (live.isEmpty()) pairs else live).take(4)) {
-      try {
+            try {
+        // مزوّد التفريغ المحلي لا يترجم: نأخذ منه النص ثم نكمل لمزوّد ترجمة (Gemini أو text)
+        if (p.optString("type") == "fasterwhisper") {
+          if (transcript == null) transcript = transcribeAny(c, wav)
+          continue
+        }
         if (p.optString("type") == "text" && transcript == null) transcript = transcribeAny(c, wav)
         val t = translateOne(p, m, wav, transcript = transcript)
         cooldown.remove(idOf(p, m))
@@ -302,6 +328,8 @@ object Providers {
         errors.add("${p.optString("name")}/$m: ${e.message}")
       }
     }
-    error(errors.joinToString(" | ").take(300))
+    error(errors.joinToString(" | ").ifEmpty {
+      "مزوّد التفريغ faster-whisper يحتاج مزوّد ترجمة: أضف Gemini أو مزوّد نصي (text)"
+    }.take(300))
   }
 }
