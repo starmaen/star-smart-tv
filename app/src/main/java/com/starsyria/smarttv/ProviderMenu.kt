@@ -3,6 +3,7 @@ package com.starsyria.smarttv
 import android.app.Activity
 import android.app.AlertDialog
 import android.widget.*
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
@@ -25,7 +26,8 @@ class ProviderMenu(private val a: Activity) {
   fun show() {
     val items = Providers.list(a)
     val names = items.mapIndexed { i, it ->
-      mark(it) + (if (!it.optBoolean("on")) "⛔ " else "") + it.optString("name") + (if (i == 0 && it.optBoolean("on")) " ⭐" else "")
+      mark(it) + (if (!it.optBoolean("on")) "⛔ " else "") + it.optString("name") +
+        Providers.modelList(it).size.let { n -> if (n > 1) " ($n نماذج)" else "" } + (if (i == 0 && it.optBoolean("on")) " ⭐" else "")
     } + "➕ إضافة مزوّد"
     pick("مزوّدو الترجمة", names) { i ->
       if (i < items.size) actions(i) else add()
@@ -73,13 +75,14 @@ class ProviderMenu(private val a: Activity) {
   private fun test(p: JSONObject) {
     Toast.makeText(a, "جارٍ فحص ${p.optString("name")}…", Toast.LENGTH_SHORT).show()
     thread {
-      // ثانية صمت بصيغة WAV للتأكد من المفتاح والعنوان والنموذج
-      val result = runCatching { Providers.translate(p, LiveTranslator.wav(ByteArray(32000), 16000), true) }
+      val result = runCatching { Providers.check(p) }
       a.runOnUiThread {
         if (a.isFinishing) return@runOnUiThread
-        update(p) { it.put("status", if (result.isSuccess) "ok" else "fail") }
-        AlertDialog.Builder(a).setTitle(p.optString("name"))
-          .setMessage(result.fold({ "✅ المزوّد يعمل والترجمة ستستخدمه" }, { "❌ لا يعمل: ${it.message}" }))
+        val ok = result.getOrNull()?.first == true
+        update(p) { it.put("status", if (ok) "ok" else "fail") }
+        val msg = result.fold({ (good, report) -> (if (good) "✅ يعمل، وأي نموذج يتعطل يكمل بعده التالي تلقائياً\n\n" else "") + report },
+          { "❌ ${it.message}" })
+        AlertDialog.Builder(a).setTitle(p.optString("name")).setMessage(msg)
           .setPositiveButton("حسناً") { _, _ -> show() }.show()
       }
     }
@@ -95,12 +98,7 @@ class ProviderMenu(private val a: Activity) {
           if (list.isEmpty()) {
             AlertDialog.Builder(a).setTitle(p.optString("name")).setMessage("لا توجد نماذج متاحة")
               .setPositiveButton("حسناً") { _, _ -> show() }.show()
-          } else pick("نموذج الترجمة (${p.optString("name")})", list) { i ->
-            update(p) { it.put("model", list[i]).put("status", "") }
-            if (p.optString("type") == "whisper") pick("نموذج تفريغ الصوت", list) { j ->
-              update(p) { it.put("stt", list[j]).put("status", "") }; show()
-            } else show()
-          }
+          } else chooseModels(p, list)
         }, {
           AlertDialog.Builder(a).setTitle(p.optString("name")).setMessage("❌ تعذّر الجلب: ${it.message}")
             .setPositiveButton("حسناً") { _, _ -> show() }.show()
@@ -109,24 +107,51 @@ class ProviderMenu(private val a: Activity) {
     }
   }
 
+  /** اختيار عدة نماذج: الأول أساسي والباقي احتياط يُستخدم تلقائياً عند تعطل ما قبله */
+  private fun chooseModels(p: JSONObject, list: List<String>) {
+    val chosen = Providers.modelList(p).filter { it in list }.toMutableList()
+    val checked = BooleanArray(list.size) { list[it] in chosen }
+    AlertDialog.Builder(a).setTitle("النماذج (الأول أساسي والباقي احتياط)")
+      .setMultiChoiceItems(list.toTypedArray(), checked) { _, i, on ->
+        if (on) { if (list[i] !in chosen) chosen.add(list[i]) } else chosen.remove(list[i])
+      }
+      .setPositiveButton("حفظ") { _, _ ->
+        if (chosen.isEmpty()) show() else {
+          val picked = chosen.toList()
+          update(p) { it.put("models", JSONArray(picked)).put("model", picked[0]).put("status", "") }
+          if (p.optString("type") == "whisper") pick("نموذج تفريغ الصوت", list) { j ->
+            update(p) { it.put("stt", list[j]).put("status", "") }; show()
+          } else show()
+        }
+      }.setNegativeButton("إلغاء") { _, _ -> show() }.show()
+  }
+
   private fun edit(index: Int, p: JSONObject) {
     val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
     val labels = mutableListOf("name" to "الاسم", "key" to "مفتاح API", "base" to "عنوان المنصة (https)",
-      "model" to "نموذج الترجمة")
+      "model" to "النماذج (افصل بفاصلة، الأول أساسي)")
     if (p.optString("type") == "whisper") labels.add("stt" to "نموذج تفريغ الصوت")
     val fields = labels.map { (k, h) ->
-      k to EditText(a).apply { hint = h; setSingleLine(); setText(p.optString(k)); box.addView(this) }
+      k to EditText(a).apply {
+        hint = h; setSingleLine()
+        setText(if (k == "model") Providers.modelList(p).joinToString(", ") else p.optString(k)); box.addView(this)
+      }
     }
     AlertDialog.Builder(a).setTitle("بيانات المزوّد")
       .setView(ScrollView(a).apply { addView(box) })
       .setPositiveButton("حفظ") { _, _ ->
         fields.forEach { (k, f) -> p.put(k, f.text.toString().trim()) }
+        p.remove("models")
+        val ml = Providers.modelList(p)
+        p.put("models", JSONArray(ml)).put("model", ml.firstOrNull() ?: "")
         if (p.optString("name").isBlank()) p.put("name", p.optString("base").ifBlank { "مزوّد" })
         p.put("status", "")
         val items = Providers.list(a).toMutableList()
         if (index < 0) items.add(p)
         else if (index < items.size) items[index] = p else items.add(p)
-        Providers.save(a, items); show()
+        Providers.save(a, items)
+        // مزوّد جديد بلا نموذج: اجلب النماذج فوراً ليختار المستخدم منها
+        if (index < 0 && ml.isEmpty() && p.optString("base").isNotBlank()) fetchModels(p) else show()
       }.setNegativeButton("إلغاء", null).show()
   }
 }
