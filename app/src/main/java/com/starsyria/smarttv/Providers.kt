@@ -111,7 +111,7 @@ object Providers {
     }
     checkHttps(b)
     val path = b.substringAfter("://").substringAfter('/', "")
-    if (path.isEmpty()) b += if (p.optString("type") == "gemini") "/v1beta" else "/v1"
+    if (path.isEmpty()) b += when (p.optString("type")) { "gemini" -> "/v1beta"; "libretranslate" -> ""; else -> "/v1" }
     return b
   }
 
@@ -204,6 +204,15 @@ object Providers {
     return if (r == null) "" else (0 until r.length()).joinToString("") { r.getJSONObject(it).optString("text") }.trim()
   }
 
+  /** ترجمة نص عبر LibreTranslate (مجاني ومحلي، بلا نموذج ولا مفتاح إلزامي) */
+  private fun libreTranslate(p: JSONObject, text: String, readMs: Int): String {
+    if (text.isBlank()) return ""
+    val body = JSONObject().put("q", text).put("source", "auto").put("target", "ar").put("format", "text")
+    if (p.optString("key").isNotBlank()) body.put("api_key", p.optString("key"))
+    val out = call("POST", baseOf(p) + "/translate", "application/json", body.toString().toByteArray(), null, readMs)
+    return out.optString("translatedText").trim()
+  }
+
   /** ترجمة مقطع صوتي بنموذج محدد من مزوّد محدد */
   fun translateOne(p: JSONObject, model: String, wav: ByteArray, test: Boolean = false, readMs: Int = 25000, transcript: String? = null): String {
     val audio = Base64.encodeToString(wav, Base64.NO_WRAP)
@@ -222,8 +231,12 @@ object Providers {
       }
             "fasterwhisper" -> {
         // خادم faster-whisper المحلي يخدم /audio/transcriptions فقط ولا يملك /chat/completions،
-        // فهو مصدر تفريغ لا مترجم: transcribeAny يأخذ منه النص ثم يترجمه Gemini أو مزوّد نصي
-        throw ApiError(0, "faster-whisper للتفريغ فقط: يُستخدم تلقائياً لتحويل الصوت إلى نص ثم يترجم Gemini أو مزوّد نصي (text)")
+        // فهو مصدر تفريغ لا مترجم: transcribeAny يأخذ منه النص ثم يترجمه Gemini أو مزوّد نصي (text) أو LibreTranslate
+        throw ApiError(0, "faster-whisper للتفريغ فقط: يُستخدم تلقائياً لتحويل الصوت إلى نص ثم يترجم Gemini أو مزوّد نصي (text) أو LibreTranslate")
+      }
+      "libretranslate" -> {
+        val src = if (test) "Hello" else (transcript ?: error("لا يوجد نص مفرَّغ"))
+        libreTranslate(p, src, readMs)
       }
       else -> chat(p, model, JSONArray().put(JSONObject().put("type", "text").put("text", PROMPT))
         .put(JSONObject().put("type", "input_audio")
@@ -239,14 +252,18 @@ object Providers {
   /** فحص مفصّل: المفتاح والعنوان ثم كل نموذج على حدة. يعيد (يعمل؟، تقرير) */
   fun check(p: JSONObject): Pair<Boolean, String> {
     val sb = StringBuilder()
-    try {
+    if (p.optString("type") != "libretranslate") try {
       sb.append("✅ الاتصال والمفتاح سليم (").append(models(p).size).append(" نموذج)\n")
     } catch (e: Exception) {
       if (e is ApiError && (e.code == 401 || e.code == 403 || e.code == 0)) return false to "❌ ${e.message}"
       sb.append("⚠️ تعذّر جلب القائمة (لا يمنع العمل): ${e.message}\n")
     }
         val ms = modelList(p).ifEmpty {
-      if (p.optString("type") == "fasterwhisper" && p.optString("stt").isNotBlank()) listOf(p.optString("stt")) else emptyList()
+      when (p.optString("type")) {
+        "fasterwhisper" -> if (p.optString("stt").isNotBlank()) listOf(p.optString("stt")) else emptyList()
+        "libretranslate" -> listOf("")
+        else -> emptyList()
+      }
     }
     if (ms.isEmpty()) return false to (sb.toString() + "❌ لم يُختر أي نموذج. اختر «جلب النماذج».").trim()
     val silence = LiveTranslator.wav(ByteArray(32000), 16000)
@@ -278,6 +295,9 @@ object Providers {
       (it.optString("type") != "gemini" || it.optString("key").isNotEmpty()) &&
       (it.optString("type") !in setOf("whisper", "fasterwhisper") || it.optString("stt").isNotBlank())
   }
+
+  /** هل يوجد مزوّد ترجمة فعلي؟ faster-whisper وحده للتفريغ فقط ولا يترجم */
+  fun canTranslate(c: Context): Boolean = ready(c).any { it.optString("type") != "fasterwhisper" }
 
   private fun coolFor(e: Exception): Long = when ((e as? ApiError)?.code) {
     401, 403, 404 -> 600_000L
@@ -332,7 +352,7 @@ object Providers {
           if (transcript == null) transcript = transcribeAny(c, wav)
           continue
         }
-        if (p.optString("type") == "text" && transcript == null) transcript = transcribeAny(c, wav)
+        if (p.optString("type") in setOf("text", "libretranslate") && transcript == null) transcript = transcribeAny(c, wav)
         val t = translateOne(p, m, wav, transcript = transcript)
         cooldown.remove(idOf(p, m))
         return t
@@ -342,7 +362,7 @@ object Providers {
       }
     }
     error(errors.joinToString(" | ").ifEmpty {
-      "مزوّد التفريغ faster-whisper يحتاج مزوّد ترجمة: أضف Gemini أو مزوّد نصي (text)"
+      "مزوّد التفريغ faster-whisper يحتاج مزوّد ترجمة: أضف Gemini أو مزوّد نصي (text) أو LibreTranslate"
     }.take(300))
   }
 }
