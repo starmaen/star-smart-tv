@@ -257,7 +257,8 @@ object Providers {
   /** تفريغ الصوت إلى نص بأول مصدر صالح: مزوّد Whisper أو Gemini (للمزوّدين النصيين) */
   fun transcribeAny(c: Context, wav: ByteArray): String {
     val now = System.currentTimeMillis()
-    val sources = ready(c).filter { it.optString("type") == "gemini" || (it.optString("type") == "whisper" && it.optString("stt").isNotBlank()) }
+        val sources = ready(c).filter { it.optString("type") == "gemini" ||
+        (it.optString("type") in setOf("whisper", "fasterwhisper") && it.optString("stt").isNotBlank()) }
     if (sources.isEmpty()) error("المزوّد النصي يحتاج مصدراً لتفريغ الصوت: أضف مزوّد Whisper (مثل Groq) أو فعّل Gemini")
     val live = sources.filter { (cooldown[idOf(it, "stt")] ?: 0L) <= now }
     val errors = ArrayList<String>()
