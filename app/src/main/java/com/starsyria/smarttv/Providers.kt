@@ -65,13 +65,19 @@ object Providers {
     return l.distinct()
   }
 
-  private fun errorFor(code: Int, body: String, url: String, loc: String?): String {
-    val detail = body.replace(Regex("\\s+"), " ").trim().take(160)
+    private fun errorFor(code: Int, body: String, url: String, loc: String?): String {
+    // الرد قد يكون صفحة HTML كاملة (مثل صفحة 403 من Google) فلا تُعرض وسومها للمستخدم
+    val raw = if (body.contains("<html", true) || body.contains("<!doctype", true) || body.contains("<body", true)) {
+      Regex("<title[^>]*>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.getOrNull(1)
+        ?: body.replace(Regex("<[^>]*>"), " ")
+    } else body
+    val detail = raw.replace(Regex("\\s+"), " ").trim().take(160)
     val base = when (code) {
       301, 302, 307, 308 -> "تحويل إلى ${loc ?: "عنوان آخر"} (صحّح عنوان المنصة)"
       400 -> "طلب مرفوض (النموذج لا يدعم هذا النوع أو الصيغة غير مقبولة)"
       429 -> "تجاوزت حد الاستخدام"
-      401, 403 -> "المفتاح مرفوض أو محجوب"
+      401 -> "المفتاح غير صالح أو منتهي (تحقق من مفتاح API)"
+      403 -> "المفتاح غير صالح أو لا يملك صلاحية لهذا النموذج (403)"
       404 -> "العنوان أو النموذج غير صحيح"
       else -> "HTTP $code"
     }
