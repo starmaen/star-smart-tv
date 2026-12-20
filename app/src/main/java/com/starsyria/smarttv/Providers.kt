@@ -17,6 +17,7 @@ object Providers {
   const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
   const val GEMINI_MODEL = "gemini-2.5-flash"
   private const val PROMPT = "ترجم إلى العربية. أعد الترجمة فقط دون شرح. إن لم يوجد كلام فأعد رداً فارغاً."
+  private const val STT_PROMPT = "اكتب نص الكلام المسموع في هذا المقطع كما هو بلغته الأصلية فقط دون ترجمة أو شرح. إن لم يوجد كلام فأعد رداً فارغاً."
   private const val UA = "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0"
   private fun prefs(c: Context) = c.getSharedPreferences("app", Context.MODE_PRIVATE)
 
@@ -181,9 +182,14 @@ object Providers {
   }
 
   /** ترجمة مقطع صوتي بنموذج محدد من مزوّد محدد */
-  fun translateOne(p: JSONObject, model: String, wav: ByteArray, test: Boolean = false, readMs: Int = 25000): String {
+  fun translateOne(p: JSONObject, model: String, wav: ByteArray, test: Boolean = false, readMs: Int = 25000, transcript: String? = null): String {
     val audio = Base64.encodeToString(wav, Base64.NO_WRAP)
     return when (p.optString("type")) {
+      // مزوّد نصي فقط: يترجم نصاً فُرّغ مسبقاً من مزوّد آخر ولا يستقبل الصوت أبداً
+      "text" -> {
+        val src = if (test) "Hello" else (transcript ?: error("لا يوجد نص مفرَّغ"))
+        if (src.isEmpty()) "" else chat(p, model, "$PROMPT\n\n$src", readMs)
+      }
       "gemini" -> geminiCall(p, model, JSONArray().put(JSONObject().put("text", PROMPT)).put(JSONObject().put("inline_data",
         JSONObject().put("mime_type", "audio/wav").put("data", audio))), readMs)
       "whisper" -> {
@@ -242,6 +248,30 @@ object Providers {
     else -> 30_000L
   }
 
+  /** تفريغ الصوت إلى نص بأول مصدر صالح: مزوّد Whisper أو Gemini (للمزوّدين النصيين) */
+  fun transcribeAny(c: Context, wav: ByteArray): String {
+    val now = System.currentTimeMillis()
+    val sources = ready(c).filter { it.optString("type") == "gemini" || (it.optString("type") == "whisper" && it.optString("stt").isNotBlank()) }
+    if (sources.isEmpty()) error("المزوّد النصي يحتاج مصدراً لتفريغ الصوت: أضف مزوّد Whisper (مثل Groq) أو فعّل Gemini")
+    val live = sources.filter { (cooldown[idOf(it, "stt")] ?: 0L) <= now }
+    val errors = ArrayList<String>()
+    for (p in (if (live.isEmpty()) sources else live).take(2)) {
+      try {
+        val t = if (p.optString("type") == "gemini") {
+          val m = modelList(p).firstOrNull() ?: GEMINI_MODEL
+          geminiCall(p, m, JSONArray().put(JSONObject().put("text", STT_PROMPT)).put(JSONObject().put("inline_data",
+            JSONObject().put("mime_type", "audio/wav").put("data", Base64.encodeToString(wav, Base64.NO_WRAP)))), 20000)
+        } else transcribe(p, wav, 20000)
+        cooldown.remove(idOf(p, "stt"))
+        return t
+      } catch (e: Exception) {
+        cooldown[idOf(p, "stt")] = System.currentTimeMillis() + coolFor(e)
+        errors.add("تفريغ ${p.optString("name")}: ${e.message}")
+      }
+    }
+    error(errors.joinToString(" | ").take(300))
+  }
+
   /** يجرّب النماذج والمزوّدين بالترتيب: ما فشل يُؤجَّل مؤقتاً فيكمل التالي فوراً دون توقف */
   fun translateAny(c: Context, wav: ByteArray): String {
     val all = ready(c)
@@ -253,9 +283,11 @@ object Providers {
     val now = System.currentTimeMillis()
     val live = pairs.filter { (cooldown[idOf(it.first, it.second)] ?: 0L) <= now }
     val errors = ArrayList<String>()
+    var transcript: String? = null
     for ((p, m) in (if (live.isEmpty()) pairs else live).take(4)) {
       try {
-        val t = translateOne(p, m, wav)
+        if (p.optString("type") == "text" && transcript == null) transcript = transcribeAny(c, wav)
+        val t = translateOne(p, m, wav, transcript = transcript)
         cooldown.remove(idOf(p, m))
         return t
       } catch (e: Exception) {
