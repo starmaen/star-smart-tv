@@ -11,6 +11,7 @@ class ProviderMenu(private val a: Activity) {
   private val kinds = listOf(
     Triple("chat", "صوت مباشر (OpenAI متوافق)", "مثل OpenRouter أو أي منصة تقبل الصوت"),
     Triple("whisper", "تفريغ صوت ثم ترجمة (OpenAI متوافق)", "مثل Groq أو OpenAI"),
+    Triple("text", "ترجمة نص فقط (متوافق OpenAI)", "نماذج نصية مثل DeepSeek؛ تفريغ الصوت يتولاه Gemini أو Whisper"),
     Triple("gemini", "Gemini (متوافق)", "أي عنوان بنفس واجهة Google Gemini"))
 
   private fun pick(title: String, names: List<String>, done: (Int) -> Unit) {
