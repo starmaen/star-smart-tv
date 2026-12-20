@@ -4,15 +4,25 @@ import android.content.Context
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
-/** مزوّدو الترجمة: Gemini مثبّت، وأي مزوّد آخر يُضاف بالاسم والمفتاح والعنوان */
+/** خطأ من المنصة مع رمز HTTP (0 = تعذّر الاتصال أصلاً) */
+class ApiError(val code: Int, message: String) : Exception(message)
+
+/** مزوّدو الترجمة: Gemini مثبّت، وأي مزوّد آخر يُضاف بالاسم والمفتاح والعنوان، ولكل مزوّد عدة نماذج احتياطية */
 object Providers {
   const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
   const val GEMINI_MODEL = "gemini-2.5-flash"
   private const val PROMPT = "ترجم إلى العربية. أعد الترجمة فقط دون شرح. إن لم يوجد كلام فأعد رداً فارغاً."
+  private const val UA = "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0"
   private fun prefs(c: Context) = c.getSharedPreferences("app", Context.MODE_PRIVATE)
+
+  /** نموذج/مزوّد فشل مؤخراً: يُؤجَّل مؤقتاً ليكمل التالي بلا انتظار */
+  private val cooldown = ConcurrentHashMap<String, Long>()
+  private fun idOf(p: JSONObject, m: String) = p.optString("name") + "|" + p.optString("base") + "|" + m
 
   private fun newGemini(c: Context, key: String, model: String) = JSONObject()
     .put("name", "Gemini").put("type", "gemini").put("base", GEMINI_BASE)
@@ -42,62 +52,92 @@ object Providers {
   fun save(c: Context, items: List<JSONObject>) =
     prefs(c).edit().putString("providers", JSONArray(items).toString()).remove("gkey").apply()
 
-  private fun errorFor(code: Int, body: String): String {
+  /** قائمة نماذج المزوّد بالترتيب: الأول أساسي والباقي احتياط */
+  fun modelList(p: JSONObject): List<String> {
+    val l = ArrayList<String>()
+    val arr = p.optJSONArray("models")
+    if (arr != null) for (i in 0 until arr.length()) {
+      val s = arr.optString(i).trim()
+      if (s.isNotEmpty()) l.add(s)
+    }
+    if (l.isEmpty()) l.addAll(p.optString("model").split(Regex("[,،\\s]+")).filter { it.isNotEmpty() })
+    return l.distinct()
+  }
+
+  private fun errorFor(code: Int, body: String, url: String, loc: String?): String {
     val detail = body.replace(Regex("\\s+"), " ").trim().take(160)
     val base = when (code) {
+      301, 302, 307, 308 -> "تحويل إلى ${loc ?: "عنوان آخر"} (صحّح عنوان المنصة)"
+      400 -> "طلب مرفوض (النموذج لا يدعم هذا النوع أو الصيغة غير مقبولة)"
       429 -> "تجاوزت حد الاستخدام"
-      401, 403 -> "المفتاح مرفوض"
+      401, 403 -> "المفتاح مرفوض أو محجوب"
       404 -> "العنوان أو النموذج غير صحيح"
       else -> "HTTP $code"
     }
-    return if (detail.isEmpty()) base else "$base: $detail"
+    val where = url.substringAfter("://").take(70)
+    return if (detail.isEmpty()) "$base [$where]" else "$base: $detail [$where]"
   }
 
   private fun checkHttps(url: String) {
     if (!url.startsWith("https://")) error("العنوان يجب أن يبدأ بـ https")
   }
 
-  private fun post(url: String, type: String, body: ByteArray, header: Pair<String, String>): JSONObject {
-    checkHttps(url)
-    val c = URL(url).openConnection() as HttpURLConnection
-    c.connectTimeout = 15000; c.readTimeout = 45000; c.doOutput = true
-    c.instanceFollowRedirects = false
-    c.setRequestProperty("Content-Type", type)
-    if (header.second.isNotEmpty()) c.setRequestProperty(header.first, header.second)
-    c.outputStream.use { it.write(body) }
-    val code = c.responseCode
-    if (code != 200) {
-      val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() }.getOrDefault("")
-      c.disconnect()
-      error(errorFor(code, msg))
+  /** يوحّد عنوان المنصة: يزيل ما يلصقه المستخدم من مسارات كاملة ويضيف /v1 إن كتب الدومين فقط */
+  fun baseOf(p: JSONObject): String {
+    var b = p.optString("base").trim().trimEnd('/')
+    if (b.isEmpty()) error("عنوان المنصة فارغ")
+    for (s in listOf("/chat/completions", "/audio/transcriptions", "/models")) {
+      if (b.endsWith(s)) b = b.removeSuffix(s).trimEnd('/')
     }
-    val text = c.inputStream.bufferedReader().use { it.readText() }
-    c.disconnect()
-    return JSONObject(text)
+    checkHttps(b)
+    val path = b.substringAfter("://").substringAfter('/', "")
+    if (path.isEmpty()) b += if (p.optString("type") == "gemini") "/v1beta" else "/v1"
+    return b
   }
 
-  /** جلب كل النماذج المتاحة داخل المنصة لاختيار واحد منها */
-  fun models(p: JSONObject): List<String> {
-    val base = p.getString("base").trimEnd('/')
-    checkHttps("$base/models")
-    val gemini = p.getString("type") == "gemini"
-    val c = URL("$base/models").openConnection() as HttpURLConnection
-    c.connectTimeout = 15000; c.readTimeout = 30000; c.instanceFollowRedirects = false
-    if (gemini) c.setRequestProperty("x-goog-api-key", p.getString("key"))
-    else if (p.getString("key").isNotEmpty()) c.setRequestProperty("Authorization", "Bearer ${p.getString("key")}")
-    val code = c.responseCode
-    if (code != 200) {
-      val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() }.getOrDefault("")
+  private fun call(method: String, url: String, type: String?, body: ByteArray?, header: Pair<String, String>?, readMs: Int): JSONObject {
+    checkHttps(url)
+    val c = URL(url).openConnection() as HttpURLConnection
+    try {
+      c.requestMethod = method
+      c.connectTimeout = 10000; c.readTimeout = readMs
+      c.instanceFollowRedirects = false
+      c.setRequestProperty("User-Agent", UA)
+      c.setRequestProperty("Accept", "application/json")
+      if (type != null) c.setRequestProperty("Content-Type", type)
+      if (header != null && header.second.isNotEmpty()) c.setRequestProperty(header.first, header.second)
+      if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body) } }
+      val code = c.responseCode
+      if (code != 200) {
+        val msg = runCatching { c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() }.getOrDefault("")
+        throw ApiError(code, errorFor(code, msg, url, c.getHeaderField("Location")))
+      }
+      val text = c.inputStream.bufferedReader().use { it.readText() }
+      return try { JSONObject(text) } catch (e: Exception) {
+        throw ApiError(200, "الرد ليس JSON، العنوان غير صحيح غالباً: ${text.replace(Regex("\\s+"), " ").take(80)}")
+      }
+    } catch (e: IOException) {
+      throw ApiError(0, "تعذّر الاتصال (${e.javaClass.simpleName}): ${e.message ?: ""}")
+    } finally {
       c.disconnect()
-      error(errorFor(code, msg))
     }
-    val text = c.inputStream.bufferedReader().use { it.readText() }
-    c.disconnect()
-    val json = JSONObject(text)
+  }
+
+  private fun auth(p: JSONObject): Pair<String, String>? {
+    val key = p.optString("key")
+    if (key.isEmpty()) return null
+    return if (p.optString("type") == "gemini") "x-goog-api-key" to key else "Authorization" to "Bearer $key"
+  }
+
+  /** جلب كل النماذج المتاحة داخل المنصة لاختيار واحد أو أكثر منها */
+  fun models(p: JSONObject): List<String> {
+    val gemini = p.optString("type") == "gemini"
+    val url = baseOf(p) + "/models" + if (gemini) "?pageSize=1000" else ""
+    val json = call("GET", url, null, null, auth(p), 30000)
     val arr = if (gemini) json.optJSONArray("models") else json.optJSONArray("data") ?: json.optJSONArray("models")
     val out = ArrayList<String>()
     if (arr != null) for (i in 0 until arr.length()) {
-      val o = arr.getJSONObject(i)
+      val o = arr.optJSONObject(i) ?: continue
       val id = if (gemini) o.optString("name").removePrefix("models/")
         else o.optString("id").ifEmpty { o.optString("name") }
       if (id.isNotEmpty()) out.add(id)
@@ -105,44 +145,89 @@ object Providers {
     return out.distinct()
   }
 
-  private fun chat(p: JSONObject, content: Any): String {
-    val body = JSONObject().put("model", p.getString("model"))
+  private fun need(v: String, what: String): String {
+    if (v.isBlank()) error("لم يُحدَّد $what (افتح تعديل أو جلب النماذج)")
+    return v
+  }
+
+  private fun chat(p: JSONObject, model: String, content: Any, readMs: Int): String {
+    val body = JSONObject().put("model", need(model, "نموذج"))
       .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-    return post(p.getString("base").trimEnd('/') + "/chat/completions", "application/json",
-      body.toString().toByteArray(), "Authorization" to "Bearer ${p.getString("key")}")
-      .getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content").trim()
-  }
-
-  private fun transcribe(p: JSONObject, wav: ByteArray): String {
-    val b = "star${System.nanoTime()}"
-    val head = "--$b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n${p.getString("stt")}\r\n" +
-      "--$b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
-    return post(p.getString("base").trimEnd('/') + "/audio/transcriptions", "multipart/form-data; boundary=$b",
-      head.toByteArray() + wav + "\r\n--$b--\r\n".toByteArray(),
-      "Authorization" to "Bearer ${p.getString("key")}").optString("text").trim()
-  }
-
-  fun translate(p: JSONObject, wav: ByteArray, test: Boolean = false): String {
-    val audio = Base64.encodeToString(wav, Base64.NO_WRAP)
-    return when (p.getString("type")) {
-      "gemini" -> {
-        val parts = JSONArray().put(JSONObject().put("text", PROMPT)).put(JSONObject().put("inline_data",
-          JSONObject().put("mime_type", "audio/wav").put("data", audio)))
-        val out = post("${p.getString("base").trimEnd('/')}/models/${p.getString("model")}:generateContent",
-          "application/json", JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
-            .toString().toByteArray(), "x-goog-api-key" to p.getString("key"))
-        val r = out.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-        if (r == null) "" else (0 until r.length()).joinToString("") { r.getJSONObject(it).optString("text") }.trim()
-      }
-      "whisper" -> {
-        var text = transcribe(p, wav)
-        if (test) text = "Hello"
-        if (text.isEmpty()) "" else chat(p, "$PROMPT\n\n$text")
-      }
-      else -> chat(p, JSONArray().put(JSONObject().put("type", "text").put("text", PROMPT))
-        .put(JSONObject().put("type", "input_audio")
-          .put("input_audio", JSONObject().put("data", audio).put("format", "wav"))))
+    val out = call("POST", baseOf(p) + "/chat/completions", "application/json", body.toString().toByteArray(), auth(p), readMs)
+    val msg = out.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+    val c = msg?.opt("content")
+    return when (c) {
+      is String -> c.trim()
+      is JSONArray -> (0 until c.length()).joinToString("") { c.optJSONObject(it)?.optString("text").orEmpty() }.trim()
+      else -> ""
     }
+  }
+
+  private fun transcribe(p: JSONObject, wav: ByteArray, readMs: Int): String {
+    val stt = need(p.optString("stt"), "نموذج تفريغ الصوت")
+    val b = "star${System.nanoTime()}"
+    val head = "--$b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n$stt\r\n" +
+      "--$b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+    return call("POST", baseOf(p) + "/audio/transcriptions", "multipart/form-data; boundary=$b",
+      head.toByteArray() + wav + "\r\n--$b--\r\n".toByteArray(), auth(p), readMs).optString("text").trim()
+  }
+
+  private fun geminiCall(p: JSONObject, model: String, parts: JSONArray, readMs: Int): String {
+    val m = need(model, "نموذج").removePrefix("models/")
+    val out = call("POST", "${baseOf(p)}/models/$m:generateContent", "application/json",
+      JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts))).toString().toByteArray(), auth(p), readMs)
+    val r = out.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+    return if (r == null) "" else (0 until r.length()).joinToString("") { r.getJSONObject(it).optString("text") }.trim()
+  }
+
+  /** ترجمة مقطع صوتي بنموذج محدد من مزوّد محدد */
+  fun translateOne(p: JSONObject, model: String, wav: ByteArray, test: Boolean = false, readMs: Int = 25000): String {
+    val audio = Base64.encodeToString(wav, Base64.NO_WRAP)
+    return when (p.optString("type")) {
+      "gemini" -> geminiCall(p, model, JSONArray().put(JSONObject().put("text", PROMPT)).put(JSONObject().put("inline_data",
+        JSONObject().put("mime_type", "audio/wav").put("data", audio))), readMs)
+      "whisper" -> {
+        val text = try { transcribe(p, wav, readMs) } catch (e: ApiError) { throw ApiError(e.code, "تفريغ الصوت: ${e.message}") }
+        val src = if (test) "Hello" else text
+        if (src.isEmpty()) "" else chat(p, model, "$PROMPT\n\n$src", readMs)
+      }
+      else -> chat(p, model, JSONArray().put(JSONObject().put("type", "text").put("text", PROMPT))
+        .put(JSONObject().put("type", "input_audio")
+          .put("input_audio", JSONObject().put("data", audio).put("format", "wav"))), readMs)
+    }
+  }
+
+  /** طلب نصي بسيط للتمييز بين "الاتصال سليم" و"النموذج لا يقبل الصوت" */
+  private fun textPing(p: JSONObject, model: String): String =
+    if (p.optString("type") == "gemini") geminiCall(p, model, JSONArray().put(JSONObject().put("text", "hi")), 30000)
+    else chat(p, model, "hi", 30000)
+
+  /** فحص مفصّل: المفتاح والعنوان ثم كل نموذج على حدة. يعيد (يعمل؟، تقرير) */
+  fun check(p: JSONObject): Pair<Boolean, String> {
+    val sb = StringBuilder()
+    try {
+      sb.append("✅ الاتصال والمفتاح سليم (").append(models(p).size).append(" نموذج)\n")
+    } catch (e: Exception) {
+      if (e is ApiError && (e.code == 401 || e.code == 403 || e.code == 0)) return false to "❌ ${e.message}"
+      sb.append("⚠️ تعذّر جلب القائمة (لا يمنع العمل): ${e.message}\n")
+    }
+    val ms = modelList(p)
+    if (ms.isEmpty()) return false to (sb.toString() + "❌ لم يُختر أي نموذج. اختر «جلب النماذج».").trim()
+    val silence = LiveTranslator.wav(ByteArray(32000), 16000)
+    var ok = false
+    for (m in ms) {
+      cooldown.remove(idOf(p, m))
+      try {
+        translateOne(p, m, silence, true, 45000)
+        sb.append("✅ ").append(m).append(": يعمل\n"); ok = true
+      } catch (e: Exception) {
+        val textOk = runCatching { textPing(p, m) }.isSuccess
+        sb.append("❌ ").append(m).append(": ")
+        if (textOk) sb.append("الاتصال سليم لكن الصوت فشل: ")
+        sb.append(e.message).append("\n")
+      }
+    }
+    return ok to sb.toString().trim()
   }
 
   /** المزوّدون المشغّلون والجاهزون للترجمة، الأساسي أولاً ثم من نجح فحصه */
@@ -150,17 +235,34 @@ object Providers {
     it.optBoolean("on") && (it.optString("type") != "gemini" || it.optString("key").isNotEmpty())
   }
 
-  /** يجرّب المزوّدين المشغّلين بالترتيب حتى ينجح أحدهم */
+  private fun coolFor(e: Exception): Long = when ((e as? ApiError)?.code) {
+    401, 403, 404 -> 600_000L
+    400 -> 120_000L
+    429 -> 90_000L
+    else -> 30_000L
+  }
+
+  /** يجرّب النماذج والمزوّدين بالترتيب: ما فشل يُؤجَّل مؤقتاً فيكمل التالي فوراً دون توقف */
   fun translateAny(c: Context, wav: ByteArray): String {
     val all = ready(c)
     if (all.isEmpty()) error("أضف مفتاح Gemini أو مزوّداً آخر من قائمة المزوّدين")
     val ordered = listOf(all.first()) + all.drop(1).sortedBy {
       when (it.optString("status")) { "ok" -> 0; "fail" -> 2; else -> 1 }
     }
-    var last = "لا يوجد مزوّد مشغّل"
-    for (p in ordered) {
-      try { return translate(p, wav) } catch (e: Exception) { last = "${p.optString("name")}: ${e.message}" }
+    val pairs = ordered.flatMap { p -> modelList(p).ifEmpty { listOf("") }.map { m -> p to m } }
+    val now = System.currentTimeMillis()
+    val live = pairs.filter { (cooldown[idOf(it.first, it.second)] ?: 0L) <= now }
+    val errors = ArrayList<String>()
+    for ((p, m) in (if (live.isEmpty()) pairs else live).take(4)) {
+      try {
+        val t = translateOne(p, m, wav)
+        cooldown.remove(idOf(p, m))
+        return t
+      } catch (e: Exception) {
+        cooldown[idOf(p, m)] = System.currentTimeMillis() + coolFor(e)
+        errors.add("${p.optString("name")}/$m: ${e.message}")
+      }
     }
-    error(last)
+    error(errors.joinToString(" | ").take(300))
   }
 }
