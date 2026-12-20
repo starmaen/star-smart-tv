@@ -13,6 +13,7 @@ class ProviderMenu(private val a: Activity) {
     Triple("whisper", "تفريغ صوت ثم ترجمة (OpenAI متوافق)", "مثل Groq أو OpenAI"),
     Triple("fasterwhisper", "تفريغ محلي سريع (faster-whisper)", "خادم faster-whisper محلي بواجهة OpenAI"),
     Triple("text", "ترجمة نص فقط (متوافق OpenAI)", "نماذج نصية مثل DeepSeek؛ تفريغ الصوت يتولاه Gemini أو Whisper"),
+    Triple("libretranslate", "ترجمة نص محلية مجانية (LibreTranslate)", "خادم LibreTranslate على جهازك أو الشبكة، بلا مفتاح: http://192.168.1.5:5000"),
     Triple("gemini", "Gemini (متوافق)", "أي عنوان بنفس واجهة Google Gemini"))
 
   private fun pick(title: String, names: List<String>, done: (Int) -> Unit) {
@@ -49,7 +50,7 @@ class ProviderMenu(private val a: Activity) {
     val p = items[i]
     val acts = mutableListOf("فحص الاتصال", if (p.optBoolean("on")) "إيقاف" else "تشغيل")
     if (i != 0) acts.add("اجعله الأساسي للترجمة")
-    acts.add("جلب النماذج")
+    if (p.optString("type") != "libretranslate") acts.add("جلب النماذج")
     acts.add("تعديل")
     if (!p.optBoolean("builtin")) acts.add("حذف")
     pick(p.optString("name"), acts) { n ->
@@ -130,8 +131,10 @@ class ProviderMenu(private val a: Activity) {
 
   private fun edit(index: Int, p: JSONObject) {
     val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
-    val labels = mutableListOf("name" to "الاسم", "key" to "مفتاح API", "base" to "عنوان المنصة (https)",
-      "model" to "النماذج (افصل بفاصلة، الأول أساسي)")
+    val libre = p.optString("type") == "libretranslate"
+    val labels = mutableListOf("name" to "الاسم", "key" to (if (libre) "مفتاح API (اختياري)" else "مفتاح API"),
+      "base" to "عنوان المنصة (https، وhttp مسموح للخوادم المحلية)")
+    if (!libre) labels.add("model" to "النماذج (افصل بفاصلة، الأول أساسي)")
     if (p.optString("type") in setOf("whisper", "fasterwhisper")) labels.add("stt" to "نموذج تفريغ الصوت")
     val fields = labels.map { (k, h) ->
       k to EditText(a).apply {
@@ -153,7 +156,7 @@ class ProviderMenu(private val a: Activity) {
         else if (index < items.size) items[index] = p else items.add(p)
         Providers.save(a, items)
         // مزوّد جديد بلا نموذج: اجلب النماذج فوراً ليختار المستخدم منها
-        if (index < 0 && ml.isEmpty() && p.optString("base").isNotBlank()) fetchModels(p) else show()
+        if (index < 0 && !libre && ml.isEmpty() && p.optString("base").isNotBlank()) fetchModels(p) else show()
       }.setNegativeButton("إلغاء", null).show()
   }
 }

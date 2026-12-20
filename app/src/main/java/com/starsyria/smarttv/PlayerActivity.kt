@@ -229,6 +229,10 @@ class PlayerActivity : Activity() {
 
   private fun enableAi() {
     if (Providers.ready(this).isEmpty()) { ProviderMenu(this).show(); return }
+    if (!Providers.canTranslate(this)) {
+      Toast.makeText(this, "faster-whisper للتفريغ فقط: أضف مزوّد ترجمة (Gemini أو نصي أو LibreTranslate)", Toast.LENGTH_LONG).show()
+      ProviderMenu(this).show(); return
+    }
     translator.enabled = true
     showCaption("الترجمة تعمل… يظهر النص بعد عدة ثوانٍ")
   }
