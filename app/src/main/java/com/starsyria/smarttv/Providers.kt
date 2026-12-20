@@ -71,13 +71,16 @@ object Providers {
       Regex("<title[^>]*>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.getOrNull(1)
         ?: body.replace(Regex("<[^>]*>"), " ")
     } else body
-    val detail = raw.replace(Regex("\\s+"), " ").trim().take(160)
+    val isHtml = raw !== body
+    val jsonMsg = if (isHtml) null else runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull()
+    val detail = (if (!jsonMsg.isNullOrBlank()) jsonMsg else raw).replace(Regex("\\s+"), " ").trim().take(160)
     val base = when (code) {
       301, 302, 307, 308 -> "تحويل إلى ${loc ?: "عنوان آخر"} (صحّح عنوان المنصة)"
       400 -> "طلب مرفوض (النموذج لا يدعم هذا النوع أو الصيغة غير مقبولة)"
       429 -> "تجاوزت حد الاستخدام"
       401 -> "المفتاح غير صالح أو منتهي (تحقق من مفتاح API)"
-      403 -> "المفتاح غير صالح أو لا يملك صلاحية لهذا النموذج (403)"
+      403 -> if (isHtml) "الطلب حُجب قبل فحص المفتاح (الرد صفحة HTML وليس JSON): غالباً حجب شبكة/منطقة أو ترويسة مرفوضة وليس خطأ في المفتاح أو النموذج (403)"
+        else "المفتاح غير صالح أو لا يملك صلاحية لهذا النموذج (403)"
       404 -> "العنوان أو النموذج غير صحيح"
       else -> "HTTP $code"
     }
@@ -119,8 +122,12 @@ object Providers {
       c.requestMethod = method
       c.connectTimeout = 10000; c.readTimeout = readMs
       c.instanceFollowRedirects = false
-      c.setRequestProperty("User-Agent", UA)
-      c.setRequestProperty("Accept", "application/json")
+      // Google يرفض أحياناً الطلبات ذات ترويسات متصفح مزيّفة (رد HTML 403)، فلا نضيف شيئاً لعناوين Google
+      // كما كان في النسخة التي كانت تعمل. باقي المنصات (Cloudflare وغيرها) تحتاج User-Agent.
+      if (!url.contains("googleapis.com")) {
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("Accept", "application/json")
+      }
       if (type != null) c.setRequestProperty("Content-Type", type)
       if (header != null && header.second.isNotEmpty()) c.setRequestProperty(header.first, header.second)
       if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body) } }
