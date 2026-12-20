@@ -192,7 +192,13 @@ object Providers {
       }
       "gemini" -> geminiCall(p, model, JSONArray().put(JSONObject().put("text", PROMPT)).put(JSONObject().put("inline_data",
         JSONObject().put("mime_type", "audio/wav").put("data", audio))), readMs)
-      "whisper" -> {
+            "whisper" -> {
+        val text = try { transcribe(p, wav, readMs) } catch (e: ApiError) { throw ApiError(e.code, "تفريغ الصوت: ${e.message}") }
+        val src = if (test) "Hello" else text
+        if (src.isEmpty()) "" else chat(p, model, "$PROMPT\n\n$src", readMs)
+      }
+      "fasterwhisper" -> {
+        // مزوّد محلي أسرع ومجاني: faster-whisper يخدم نفس واجهة OpenAI /audio/transcriptions مع نموذج من حقل stt
         val text = try { transcribe(p, wav, readMs) } catch (e: ApiError) { throw ApiError(e.code, "تفريغ الصوت: ${e.message}") }
         val src = if (test) "Hello" else text
         if (src.isEmpty()) "" else chat(p, model, "$PROMPT\n\n$src", readMs)
