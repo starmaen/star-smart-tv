@@ -11,6 +11,7 @@ class ProviderMenu(private val a: Activity) {
   private val kinds = listOf(
     Triple("chat", "صوت مباشر (OpenAI متوافق)", "مثل OpenRouter أو أي منصة تقبل الصوت"),
     Triple("whisper", "تفريغ صوت ثم ترجمة (OpenAI متوافق)", "مثل Groq أو OpenAI"),
+    Triple("fasterwhisper", "تفريغ محلي سريع (faster-whisper)", "خادم faster-whisper محلي بواجهة OpenAI"),
     Triple("text", "ترجمة نص فقط (متوافق OpenAI)", "نماذج نصية مثل DeepSeek؛ تفريغ الصوت يتولاه Gemini أو Whisper"),
     Triple("gemini", "Gemini (متوافق)", "أي عنوان بنفس واجهة Google Gemini"))
 
@@ -120,7 +121,7 @@ class ProviderMenu(private val a: Activity) {
         if (chosen.isEmpty()) show() else {
           val picked = chosen.toList()
           update(p) { it.put("models", JSONArray(picked)).put("model", picked[0]).put("status", "") }
-          if (p.optString("type") == "whisper") pick("نموذج تفريغ الصوت", list) { j ->
+          if (p.optString("type") in setOf("whisper", "fasterwhisper")) pick("نموذج تفريغ الصوت", list) { j ->
             update(p) { it.put("stt", list[j]).put("status", "") }; show()
           } else show()
         }
@@ -131,7 +132,7 @@ class ProviderMenu(private val a: Activity) {
     val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 16, 40, 0) }
     val labels = mutableListOf("name" to "الاسم", "key" to "مفتاح API", "base" to "عنوان المنصة (https)",
       "model" to "النماذج (افصل بفاصلة، الأول أساسي)")
-    if (p.optString("type") == "whisper") labels.add("stt" to "نموذج تفريغ الصوت")
+    if (p.optString("type") in setOf("whisper", "fasterwhisper")) labels.add("stt" to "نموذج تفريغ الصوت")
     val fields = labels.map { (k, h) ->
       k to EditText(a).apply {
         hint = h; setSingleLine()
