@@ -159,7 +159,9 @@ class HomeActivity : Activity() {
     val installed = DirectTranslator.verifyModel(this)
     pick("الترجمة المباشرة (المجانية)", listOf(
       if (installed) "✓ النموذج مثبّت وجاهز" else "✗ النموذج غير مثبّت",
-      "تثبيت / تحديث النموذج", "التحقق من النموذج", "حذف النموذج", "معلومات"
+      "تثبيت / تحديث النموذج", "التحقق من النموذج", "حذف النموذج", "معلومات",
+      if (DirectTranslator.selected(this) === DirectTranslator.LIGHT) "النموذج: خفيف (إنجليزي فقط، 57 م.ب)"
+      else "النموذج: كبير (متعدد اللغات، 259 م.ب)"
     )) { i ->
       when (i) {
         0 -> Toast.makeText(this,
@@ -168,9 +170,19 @@ class HomeActivity : Activity() {
         1 -> installModelDialog()
         2 -> verifyModelDialog()
         3 -> deleteModel()
+        5 -> chooseModel()
         else -> AlertDialog.Builder(this).setTitle("الترجمة المباشرة (المجانية)")
-          .setMessage("ترجمة صوتية مباشرة مجانية بالكامل على الجهاز:\n\n• التفريغ الصوتي لحظي ومباشر على الجهاز (sherpa-onnx).\n• لا تحتاج شبكة أثناء التشغيل بعد التثبيت.\n• النموذج يُنزّل مرة واحدة (259 م.ب تقريباً).\n• المزوّدون الحاليون يظلون كخيار ثانٍ.\n\nثبّت النموذج من هنا، ثم شغّله من قائمة «ترجمة AI» في المشغل.").show()
+          .setMessage("ترجمة صوتية مباشرة مجانية بالكامل على الجهاز:\n\n• التفريغ الصوتي لحظي ومباشر على الجهاز (sherpa-onnx).\n• لا تحتاج شبكة أثناء التشغيل بعد التثبيت.\n• الخفيف (57 م.ب): للشاشات، يفهم الكلام الإنجليزي فقط.\n• الكبير (259 م.ب): متعدد اللغات، للأجهزة القوية.\n• المزوّدون الحاليون يظلون كخيار ثانٍ.\n\nثبّت النموذج من هنا، ثم شغّله من قائمة «ترجمة AI» في المشغل.").show()
       }
+    }
+  }
+
+  private fun chooseModel() {
+    pick("اختر النموذج", listOf("خفيف: إنجليزي فقط، 57 م.ب (للشاشات)", "كبير: متعدد اللغات، 259 م.ب")) { i ->
+      DirectTranslator.select(this, if (i == 0) DirectTranslator.LIGHT else DirectTranslator.BIG)
+      if (i == 1 && android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty())
+        Toast.makeText(this, "هذا الجهاز 32 بت: يعمل عليه النموذج الخفيف فقط", Toast.LENGTH_LONG).show()
+      directSettings()
     }
   }
 
@@ -214,7 +226,7 @@ class HomeActivity : Activity() {
   /** حذف النموذج فقط (لا يلمس باقات/مزوّدين) */
   private fun deleteModel() {
     AlertDialog.Builder(this).setTitle("حذف النموذج")
-      .setMessage("سيتم حذف نموذج الترجمة المباشرة فقط (259 م.ب).\n\nباقاتك ومزوّداتك لا تتأثر. هل تريد المتابعة؟")
+      .setMessage("سيتم حذف نموذج الترجمة المباشرة فقط (المختار حالياً).\n\nباقاتك ومزوّداتك لا تتأثر. هل تريد المتابعة؟")
       .setPositiveButton("حذف") { _, _ ->
         thread {
           DirectTranslator.modelDir(this).deleteRecursively()

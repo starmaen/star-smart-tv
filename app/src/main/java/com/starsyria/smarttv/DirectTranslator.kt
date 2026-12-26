@@ -57,39 +57,68 @@ class DirectTranslator(
   // ------------------------------------------------------------------ النموذج
 
   companion object {
-    private const val MODEL_DIR = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"
-    private const val MODEL_FILE = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2"
-    // مرآتان لنفس الملف؛ يُقبل الملف فقط إذا طابق الحجم والبصمة
-    private val MODEL_URLS = listOf(
-      "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_FILE",
-      "https://huggingface.co/xumo/onnx_models/resolve/main/$MODEL_FILE"
-    )
-    private const val ARCHIVE_SIZE = 259051665L
-    private const val ARCHIVE_SHA256 = "7c970c8bbc872a863c92377f79781cbd93cf38c39bf5bbde9c54bcdc9c64054d"
-    private const val ENCODER = "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx"
-    private const val DECODER = "decoder-epoch-75-avg-11-chunk-16-left-128.onnx"
-    private const val JOINER = "joiner-epoch-75-avg-11-chunk-16-left-128.int8.onnx"
-    /** الأحجام الدقيقة للملفات المطلوبة: أي ملف ناقص يُكشف قبل أن يصل للمحرك ويُسقط التطبيق */
-    private val FILES = mapOf(ENCODER to 296583597L, DECODER to 33837085L, JOINER to 8257421L, "tokens.txt" to 195244L)
+    class Model(
+      val id: String, val dir: String, val size: Long, val sha256: String,
+      val encoder: String, val decoder: String, val joiner: String,
+      /** الأحجام الدقيقة للملفات المطلوبة: أي ملف ناقص يُكشف قبل أن يصل للمحرك */
+      val files: Map<String, Long>, val mirrors: List<String>
+    ) {
+      val archive = "$dir.tar.bz2"
+      val urls = listOf("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$archive") + mirrors
+    }
 
-    fun modelDir(c: Context) = File(c.filesDir, "sherpa/$MODEL_DIR")
+    private const val BIG_DIR = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"
+    private const val BIG_ENC = "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx"
+    private const val BIG_DEC = "decoder-epoch-75-avg-11-chunk-16-left-128.onnx"
+    private const val BIG_JOIN = "joiner-epoch-75-avg-11-chunk-16-left-128.int8.onnx"
+    val BIG = Model("big", BIG_DIR, 259051665L, "7c970c8bbc872a863c92377f79781cbd93cf38c39bf5bbde9c54bcdc9c64054d",
+      BIG_ENC, BIG_DEC, BIG_JOIN,
+      mapOf(BIG_ENC to 296583597L, BIG_DEC to 33837085L, BIG_JOIN to 8257421L, "tokens.txt" to 195244L),
+      listOf("https://huggingface.co/xumo/onnx_models/resolve/main/$BIG_DIR.tar.bz2"))
 
-    private fun complete(d: File) = FILES.all { (name, size) -> File(d, name).length() == size }
+    /** خفيف للشاشات: إنجليزي فقط، 57 م.ب */
+    val LIGHT = Model("light", "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06", 57267600L,
+      "c8676e5ff9ac2a85296e53ee0fd4d5fb1db6770e7a7647166eeafe349ade6834",
+      "encoder.onnx", "decoder.onnx", "joiner.onnx",
+      mapOf("encoder.onnx" to 70092599L, "decoder.onnx" to 617488L, "joiner.onnx" to 336817L, "tokens.txt" to 6310L),
+      emptyList())
+
+    private fun prefs(c: Context) = c.getSharedPreferences("direct", Context.MODE_PRIVATE)
+
+    private fun is64() = android.os.Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
+
+    /** النموذج المختار. الافتراضي: الخفيف على الشاشات وأجهزة 32 بت، والكبير على الهاتف */
+    fun selected(c: Context): Model {
+      if (!is64()) return LIGHT
+      val tv = (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+      return when (prefs(c).getString("model", null) ?: if (tv) "light" else "big") {
+        "light" -> LIGHT
+        else -> BIG
+      }
+    }
+
+    fun select(c: Context, m: Model) = prefs(c).edit().putString("model", m.id).apply()
+
+    fun modelDir(c: Context, m: Model = selected(c)) = File(c.filesDir, "sherpa/${m.dir}")
+
+    private fun complete(d: File, m: Model) = m.files.all { (name, size) -> File(d, name).length() == size }
 
     /** هل النموذج موجود ومكتمل؟ */
-    fun hasModel(c: Context): Boolean = complete(modelDir(c))
+    fun hasModel(c: Context, m: Model = selected(c)): Boolean = complete(modelDir(c, m), m)
 
     /** ينزّل النموذج (مرة واحدة) ويتحقق منه ثم يفكه. يعمل على thread خلفية. */
     @Synchronized
     fun ensureModel(c: Context, onMsg: (String) -> Unit): Boolean {
-      if (hasModel(c)) { onMsg("النموذج محفوظ على الجهاز، لا حاجة للتنزيل"); return true }
+      val m = selected(c)
+      if (hasModel(c, m)) { onMsg("النموذج محفوظ على الجهاز، لا حاجة للتنزيل"); return true }
       val root = File(c.filesDir, "sherpa").apply { mkdirs() }
-      val tmp = File(root, "model.tar.bz2")
+      val tmp = File(root, "${m.id}.tar.bz2")
       val staging = File(root, "staging")
       staging.deleteRecursively()
-      modelDir(c).deleteRecursively() // بقايا ناقصة من محاولة سابقة
+      modelDir(c, m).deleteRecursively() // بقايا ناقصة من محاولة سابقة
 
-      val need = (ARCHIVE_SIZE - tmp.length()).coerceAtLeast(0) + FILES.values.sum() + 50L * 1024 * 1024
+      val need = (m.size - tmp.length()).coerceAtLeast(0) + m.files.values.sum() + 50L * 1024 * 1024
       val usable = c.filesDir.usableSpace
       if (usable < need) {
         onMsg("المساحة غير كافية: المطلوب ${need / 1048576} م.ب، المتوفر ${usable / 1048576} م.ب")
@@ -98,25 +127,25 @@ class DirectTranslator(
 
       var lastErr = ""
       var attempt = 0
-      while (tmp.length() != ARCHIVE_SIZE && attempt < 6) {
-        val url = MODEL_URLS[(attempt / 3) % MODEL_URLS.size]
+      while (tmp.length() != m.size && attempt < 6) {
+        val url = m.urls[(attempt / 3) % m.urls.size]
         attempt++
         try {
-          if (tmp.length() > ARCHIVE_SIZE) tmp.delete()
-          download(tmp, url, onMsg)
+          if (tmp.length() > m.size) tmp.delete()
+          download(tmp, url, m.size, onMsg)
         } catch (e: Exception) {
           lastErr = e.message ?: e.javaClass.simpleName
           onMsg("انقطع التنزيل (المحاولة $attempt): $lastErr")
           Thread.sleep(2000)
         }
       }
-      if (tmp.length() != ARCHIVE_SIZE) {
-        onMsg("لم يكتمل التنزيل (${tmp.length() / 1048576} من ${ARCHIVE_SIZE / 1048576} م.ب). أعد المحاولة وسيُستأنف من حيث توقف.\n$lastErr")
+      if (tmp.length() != m.size) {
+        onMsg("لم يكتمل التنزيل (${tmp.length() / 1048576} من ${m.size / 1048576} م.ب). أعد المحاولة وسيُستأنف من حيث توقف.\n$lastErr")
         return false
       }
 
       onMsg("جارٍ التحقق من سلامة الملف…")
-      if (sha256(tmp) != ARCHIVE_SHA256) {
+      if (sha256(tmp) != m.sha256) {
         tmp.delete()
         onMsg("الملف المنزّل لا يطابق النموذج الأصلي (بصمة SHA-256 مختلفة) وحُذف. أعد المحاولة.")
         return false
@@ -124,9 +153,9 @@ class DirectTranslator(
 
       return try {
         staging.mkdirs()
-        extract(tmp, staging, onMsg)
-        if (!complete(staging)) throw java.io.IOException("ملفات ناقصة بعد الفك")
-        if (!staging.renameTo(modelDir(c))) throw java.io.IOException("تعذّر نقل ملفات النموذج")
+        extract(tmp, staging, m, onMsg)
+        if (!complete(staging, m)) throw java.io.IOException("ملفات ناقصة بعد الفك")
+        if (!staging.renameTo(modelDir(c, m))) throw java.io.IOException("تعذّر نقل ملفات النموذج")
         tmp.delete()
         true
       } catch (e: Throwable) {
@@ -137,7 +166,7 @@ class DirectTranslator(
       }
     }
 
-    private fun download(tmp: File, url: String, onMsg: (String) -> Unit) {
+    private fun download(tmp: File, url: String, size: Long, onMsg: (String) -> Unit) {
       var cur = url
       val existing = tmp.length()
       // إعادة التوجيه يدوياً للحفاظ على رأس Range
@@ -168,7 +197,7 @@ class DirectTranslator(
                 if (n < 0) break
                 out.write(buf, 0, n)
                 read += n
-                val pct = read * 100 / ARCHIVE_SIZE
+                val pct = read * 100 / size
                 if (pct != shown) { shown = pct; onMsg("جارٍ تنزيل النموذج… $pct%") }
               }
             }
@@ -191,15 +220,15 @@ class DirectTranslator(
     }
 
     /** يستخرج الملفات المطلوبة فقط. التخزين المؤقت ضروري: bzip2 يقرأ بايتاً بايتاً */
-    private fun extract(tmp: File, dir: File, onMsg: (String) -> Unit) {
-      val total = FILES.values.sum()
+    private fun extract(tmp: File, dir: File, m: Model, onMsg: (String) -> Unit) {
+      val total = m.files.values.sum()
       var done = 0L
       var shown = -1L
       TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(FileInputStream(tmp), 1 shl 16))).use { tar ->
         var entry: TarArchiveEntry? = tar.nextEntry
         while (entry != null) {
           val name = entry.name.substringAfterLast('/')
-          if (!entry.isDirectory && name in FILES) {
+          if (!entry.isDirectory && name in m.files) {
             FileOutputStream(File(dir, name)).use { out ->
               val buf = ByteArray(65536)
               while (true) {
@@ -270,13 +299,14 @@ class DirectTranslator(
       val okModel = ensureModel(c, onMsg)
       if (!okModel) { onMsg("تعذّر إعداد النموذج"); return false }
       synchronized(lock) {
-        val d = modelDir(c)
+        val m = selected(c)
+        val d = modelDir(c, m)
         val config = OnlineRecognizerConfig(
           modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
-              encoder = File(d, ENCODER).absolutePath,
-              decoder = File(d, DECODER).absolutePath,
-              joiner = File(d, JOINER).absolutePath
+              encoder = File(d, m.encoder).absolutePath,
+              decoder = File(d, m.decoder).absolutePath,
+              joiner = File(d, m.joiner).absolutePath
             ),
             tokens = File(d, "tokens.txt").absolutePath,
             numThreads = 2, provider = "cpu",
