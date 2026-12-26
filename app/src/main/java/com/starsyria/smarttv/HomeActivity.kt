@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import kotlin.concurrent.thread
 
 /** الشاشة الرئيسية: كل مربع يفتح وظيفة حقيقية في التطبيق */
 class HomeActivity : Activity() {
@@ -183,7 +184,7 @@ class HomeActivity : Activity() {
     val ctx = this
     thread {
       val ok = DirectTranslator.installModel(ctx) { m ->
-        runOnUiThread { dlg.message = m }
+        runOnUiThread { dlg.setMessage(m) }
       }
       runOnUiThread {
         dlg.dismiss()
