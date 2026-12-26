@@ -54,9 +54,12 @@ class DirectTranslator(
 
   companion object {
     private const val MODEL_DIR = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"
-    private const val MODEL_URL =
-      "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/" +
-        "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2"
+    private const val MODEL_FILE = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2"
+    // مرآتان للنموذج: نبدأ بـ GitHub، وإذا فشل ننتقل إلى HuggingFace المرآة
+    private val MODEL_URLS = listOf(
+      "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_FILE",
+      "https://huggingface.co/xumo/onnx_models/resolve/main/$MODEL_FILE"
+    )
 
     fun modelDir(c: Context) = File(c.filesDir, "sherpa/$MODEL_DIR")
 
@@ -72,44 +75,51 @@ class DirectTranslator(
     /**
      * ينزّل النموذج (مرة واحدة) ويفرّغه. يعمل على أي thread خلفية.
      * - إذا وُجد النموذج مكتملاً يُعيد true مباشرةً (لا يُنزّل مجدداً).
-     * - يُنزّل باستئناف (resume) من الملف الجزئي إن وُجد، مع 3 محاولات، فلا يبدأ من الصفر كل مرة.
+     * - يُجرّب المرآتين (GitHub ثم HuggingFace)، مع استئناف (resume) وإعادة محاولة.
      * يُرجع true عند النجاح، ويُرسل رسالة التقدم عبر onMsg.
      */
     fun ensureModel(c: Context, onMsg: (String) -> Unit): Boolean {
       if (hasModel(c)) { onMsg("النموذج محفوظ على الجهاز، لا حاجة للتنزيل"); return true }
       val dir = modelDir(c).apply { if (!exists()) mkdirs() }
       val tmp = File(c.filesDir, "sherpa/model.tar.bz2")
-      var attempt = 0
-      while (attempt < 3) {
-        attempt++
-        try {
-          onMsg("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
-          download(tmp, onMsg)
-          onMsg("جارٍ فك النموذج…")
-          extract(tmp, dir)
-          tmp.delete()
-          // تحقق دقيق بعد الاستخراج: إذا لم يكتمل، أبلغ بالملفات الموجودة فعلاً
-          if (!hasModel(c)) {
-            val present = dir.listFiles()?.joinToString { "${it.name} (${it.length()} ب.)" } ?: "لا ملفات"
-            throw java.io.IOException("استخراج النموذج غير مكتمل. الملفات الحالية: $present")
+      for (url in MODEL_URLS) {
+        onMsg("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
+        var attempt = 0
+        var lastErr = ""
+        while (attempt < 3) {
+          attempt++
+          try {
+            download(tmp, url, onMsg)
+            onMsg("جارٍ فك النموذج…")
+            extract(tmp, dir)
+            tmp.delete()
+            // تحقق دقيق بعد الاستخراج: إذا لم يكتمل، أبلغ بالملفات الموجودة فعلاً
+            if (!hasModel(c)) {
+              val present = dir.listFiles()?.joinToString { "${it.name} (${it.length()} ب.)" } ?: "لا ملفات"
+              throw java.io.IOException("استخراج النموذج غير مكتمل. الملفات الحالية: $present")
+            }
+            return true
+          } catch (e: Exception) {
+            lastErr = e.message ?: e.javaClass.simpleName
+            // يُحتفظ بالملف الجزئي ليُستأنف منه في المحاولة التالية بدل البدء من الصفر
+            onMsg("تعذّر التنزيل (المحاولة $attempt): $lastErr")
           }
-          return true
-        } catch (e: Exception) {
-          // يُحتفظ بالملف الجزئي ليُستأنف منه في المحاولة التالية بدل البدء من الصفر
-          onMsg("تعذّر التنزيل (المحاولة $attempt): ${e.message}")
         }
+        // هذه المرآة فشلت بعد 3 محاولات: احذف الملف الجزئي وانتقل إلى المرآة التالية
+        onMsg("تعذّر الوصول للمرآة الأولى، جارٍ تجربة المرآة البديلة…")
+        tmp.delete()
       }
-      onMsg("تعذّر تنزيل النموذج: تحقق من اتصال الشبكة")
+      onMsg("تعذّر تنزيل النموذج من المرآتين: $lastErr")
       return false
     }
 
     /** ينزّل الملف باستئناف من الملف الجزئي إن وجد، ويُرسل نسبة التقدم */
-    private fun download(tmp: File, onMsg: (String) -> Unit) {
+    private fun download(tmp: File, url: String, onMsg: (String) -> Unit) {
       val existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
-      val conn = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+      val conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 20000
-        readTimeout = 120000
+        readTimeout = 300000
         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
         if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
       }
@@ -119,7 +129,7 @@ class DirectTranslator(
       val total = if (resume) existing + conn.contentLength.toLong() else conn.contentLength.toLong()
       val input = conn.inputStream
       FileOutputStream(tmp, resume).use { out ->
-        val buf = ByteArray(16384)
+        val buf = ByteArray(32768)
         var read = existing
         while (true) {
           val n = input.read(buf)
@@ -127,7 +137,7 @@ class DirectTranslator(
           out.write(buf, 0, n)
           read += n
           if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total).toInt()}%")
-          else if (read % (1024 * 1024 * 4) < 16384) onMsg("جارٍ تنزيل النموذج…")
+          else if (read % (1024 * 1024 * 4) < 32768) onMsg("جارٍ تنزيل النموذج…")
         }
       }
       input.close(); conn.disconnect()
