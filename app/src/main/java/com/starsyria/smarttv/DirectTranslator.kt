@@ -132,11 +132,12 @@ class DirectTranslator(
       var cur = url
       var existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
       // معالجة إعادة التوجيه يدوياً لأن HttpURLConnection يلغي رأس Range عند redirect
-      var conn: HttpURLConnection? = null
+      var open: HttpURLConnection? = null
       try {
         // نتبع redirects يدوياً (حتى 5 مستويات)، مع الحفاظ على رأس Range في كل خطوة
+        var conn: HttpURLConnection? = null
         for (hop in 0..5) {
-          conn = (URL(cur).openConnection() as HttpURLConnection).apply {
+          val c = (URL(cur).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 20000
             readTimeout = 300000
@@ -144,18 +145,19 @@ class DirectTranslator(
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
             if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
           }
-          val code = conn.responseCode
+          open = c
+          val code = c.responseCode
           // إعادة التوجيه: نتبع الـ Location ونحتفظ بـ Range
           if (code in 301..308) {
-            val loc = conn.getHeaderField("Location") ?: break
-            cur = URL(conn.URL, loc).toString()
-            conn.disconnect()
-            conn = null
+            val loc = c.getHeaderField("Location") ?: break
+            cur = URL(c.getURL(), loc).toString()
+            c.disconnect()
             continue
           }
           // 416: الملف الجزئي أكبر من الحجم الكامل (تلف) → يحذفه ويعيد من الصفر
           if (code == 416) { tmp.delete(); existing = 0; throw java.io.IOException("HTTP 416 (ملف جزئي تالف)") }
           if (code != 200 && code != 206) throw java.io.IOException("HTTP $code")
+          conn = c
           break
         }
         val c = conn ?: throw java.io.IOException("لم يتم الحصول على استجابة")
@@ -180,7 +182,7 @@ class DirectTranslator(
         }
         input.close()
       } finally {
-        conn?.disconnect()
+        open?.disconnect()
       }
     }
 
