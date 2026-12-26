@@ -248,26 +248,21 @@ class PlayerActivity : Activity() {
       showCaption("")
       return
     }
-    if (DirectTranslator.hasModel(this)) runDirect()
-    else {
-      showCaption("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
-      thread {
-        val ok = DirectTranslator.ensureModel(this@PlayerActivity) { m -> runOnUiThread { showCaption(m) } }
-        runOnUiThread { if (ok) runDirect() else showCaption("تعذّر تنزيل النموذج: تحقق من اتصال الشبكة") }
-      }
-    }
+    runDirect()
   }
 
   private fun runDirect() {
     showCaption("جارٍ تجهيز الترجمة المباشرة…")
     thread {
-      val ok = direct.prepare(this@PlayerActivity) { m -> runOnUiThread { showCaption(m) } }
+      // prepare يضمن النموذج (ينزّل مرة واحدة فقط، مع استئناف وإعادة محاولة) ثم ينشئ الـ recognizer
+      val ok = runCatching { direct.prepare(this@PlayerActivity) { m -> runOnUiThread { showCaption(m) } } }
+        .getOrDefault(false)
       runOnUiThread {
         if (ok) {
           directMode = true
           translator.enabled = false
           showCaption("الترجمة المباشرة تعمل… يظهر النص فور الكلام")
-        } else if (!directMode) showCaption("تعذّر بدء الترجمة المباشرة")
+        } else if (!directMode) showCaption("تعذّر بدء الترجمة المباشرة: تحقق من اتصال الشبكة أو مزوّد الترجمة")
       }
     }
   }

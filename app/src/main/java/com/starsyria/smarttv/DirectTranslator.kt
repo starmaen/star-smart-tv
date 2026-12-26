@@ -71,56 +71,77 @@ class DirectTranslator(
 
     /**
      * ينزّل النموذج (مرة واحدة) ويفرّغه. يعمل على أي thread خلفية.
+     * - إذا وُجد النموذج مكتملاً يُعيد true مباشرةً (لا يُنزّل مجدداً).
+     * - يُنزّل باستئناف (resume) من الملف الجزئي إن وُجد، مع 3 محاولات، فلا يبدأ من الصفر كل مرة.
      * يُرجع true عند النجاح، ويُرسل رسالة التقدم عبر onMsg.
      */
     fun ensureModel(c: Context, onMsg: (String) -> Unit): Boolean {
-      if (hasModel(c)) { onMsg("النموذج جاهز"); return true }
+      if (hasModel(c)) { onMsg("النموذج محفوظ على الجهاز، لا حاجة للتنزيل"); return true }
       val dir = modelDir(c).apply { if (!exists()) mkdirs() }
       val tmp = File(c.filesDir, "sherpa/model.tar.bz2")
-      try {
-        onMsg("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
-        val conn = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-          requestMethod = "GET"
-          connectTimeout = 15000
-          readTimeout = 60000
-          setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
+      var attempt = 0
+      while (attempt < 3) {
+        attempt++
+        try {
+          onMsg("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
+          download(tmp, onMsg)
+          onMsg("جارٍ فك النموذج…")
+          extract(tmp, dir)
+          tmp.delete()
+          return hasModel(c)
+        } catch (e: Exception) {
+          // يُحتفظ بالملف الجزئي ليُستأنف منه في المحاولة التالية بدل البدء من الصفر
+          onMsg("تعذّر التنزيل (المحاولة $attempt): ${e.message}")
         }
-        conn.instanceFollowRedirects = true
-        if (conn.responseCode != 200) throw java.io.IOException("HTTP ${conn.responseCode}")
-        val total = conn.contentLength.toLong()
-        val input = conn.inputStream
-        val out = FileOutputStream(tmp)
+      }
+      onMsg("تعذّر تنزيل النموذج: تحقق من اتصال الشبكة")
+      return false
+    }
+
+    /** ينزّل الملف باستئناف من الملف الجزئي إن وجد، ويُرسل نسبة التقدم */
+    private fun download(tmp: File, onMsg: (String) -> Unit) {
+      val existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
+      val conn = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 20000
+        readTimeout = 120000
+        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
+        if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
+      }
+      conn.instanceFollowRedirects = true
+      if (conn.responseCode != 200 && conn.responseCode != 206) throw java.io.IOException("HTTP ${conn.responseCode}")
+      val resume = conn.responseCode == 206 && existing > 0
+      val total = if (resume) existing + conn.contentLength.toLong() else conn.contentLength.toLong()
+      val input = conn.inputStream
+      FileOutputStream(tmp, resume).use { out ->
         val buf = ByteArray(16384)
-        var read = 0L
+        var read = existing
         while (true) {
           val n = input.read(buf)
           if (n < 0) break
           out.write(buf, 0, n)
           read += n
-          if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total)}%")
+          if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total).toInt()}%")
           else if (read % (1024 * 1024 * 4) < 16384) onMsg("جارٍ تنزيل النموذج…")
         }
-        out.close(); input.close(); conn.disconnect()
+      }
+      input.close(); conn.disconnect()
+    }
 
-        onMsg("جارٍ فك النموذج…")
-        TarArchiveInputStream(BZip2CompressorInputStream(FileInputStream(tmp))).use { tar ->
-          var entry = tar.nextEntry
-          while (entry != null) {
-            if (entry.isFile) {
-              val name = entry.name
-              val keep = name.endsWith("tokens.txt") ||
-                (name.endsWith(".onnx") &&
-                  (name.contains("encoder") || name.contains("decoder") || name.contains("joiner")))
-              if (keep) FileOutputStream(File(dir, File(name).name)).use { f -> tar.copyTo(f) }
-            }
-            entry = tar.nextEntry
+    /** يستخرج الملفات المطلوبة فقط (encoder/decoder/joiner/tokens) إلى المجلد المحدد */
+    private fun extract(tmp: File, dir: File) {
+      TarArchiveInputStream(BZip2CompressorInputStream(FileInputStream(tmp))).use { tar ->
+        var entry = tar.nextEntry
+        while (entry != null) {
+          if (entry.isFile) {
+            val name = entry.name
+            val keep = name.endsWith("tokens.txt") ||
+              (name.endsWith(".onnx") &&
+                (name.contains("encoder") || name.contains("decoder") || name.contains("joiner")))
+            if (keep) FileOutputStream(File(dir, File(name).name)).use { f -> tar.copyTo(f) }
           }
+          entry = tar.nextEntry
         }
-        tmp.delete()
-        return hasModel(c)
-      } catch (e: Exception) {
-        tmp.delete()
-        throw e
       }
     }
   }
