@@ -278,7 +278,7 @@ class PlayerActivity : Activity() {
       Toast.makeText(this, "faster-whisper للتفريغ فقط: أضف مزوّد ترجمة (Gemini أو نصي أو LibreTranslate)", Toast.LENGTH_LONG).show()
       ProviderMenu(this).show(); return
     }
-    direct.enabled = false
+    direct.release()
     directMode = false
     translator.enabled = true
     showCaption("الترجمة تعمل… يظهر النص بعد عدة ثوانٍ")

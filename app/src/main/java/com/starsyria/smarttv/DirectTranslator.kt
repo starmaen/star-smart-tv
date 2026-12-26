@@ -174,6 +174,7 @@ class DirectTranslator(
   fun release() {
     synchronized(lock) {
       enabled = false
+      modelReady = false
       stream?.let { runCatching { it.release() } }; stream = null
       recognizer?.let { runCatching { it.release() } }; recognizer = null
       pending.reset()
