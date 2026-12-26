@@ -25,6 +25,18 @@ class YouTubeActivity : Activity() {
 
   private fun say(t: String) {
     caption.removeCallbacks(hide)
+    // عمودياً: تحت الفيديو مباشرة (شريط يوتيوب 48dp ثم إطار 16:9)
+    val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+    caption.layoutParams = (caption.layoutParams as FrameLayout.LayoutParams).apply {
+      if (portrait && fullDone == null) {
+        gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+        topMargin = web.top + (48 * resources.displayMetrics.density).toInt() + web.width * 9 / 16
+        bottomMargin = 0
+      } else {
+        gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+        topMargin = 0; bottomMargin = 80
+      }
+    }
     caption.text = t; caption.visibility = View.VISIBLE; caption.bringToFront()
     caption.postDelayed(hide, (1500L + 60L * t.length).coerceAtMost(6000L))
   }

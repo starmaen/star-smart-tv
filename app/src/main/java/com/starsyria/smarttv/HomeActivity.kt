@@ -160,11 +160,11 @@ class HomeActivity : Activity() {
     pick("الترجمة المباشرة (المجانية)", listOf(
       if (installed) "✓ النموذج مثبّت وجاهز" else "✗ النموذج غير مثبّت",
       "تثبيت / تحديث النموذج", "التحقق من النموذج", "حذف النموذج", "معلومات",
-      "النموذج: " + when (DirectTranslator.selected(this)) {
+      "تغيير النموذج (الحالي: " + when (DirectTranslator.selected(this)) {
         DirectTranslator.WHISPER -> "Whisper (الأدق)"
         DirectTranslator.LIGHT -> "خفيف"
         else -> "متدفق كبير"
-      }
+      } + ")"
     )) { i ->
       when (i) {
         0 -> Toast.makeText(this,

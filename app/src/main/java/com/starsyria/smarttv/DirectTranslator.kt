@@ -23,7 +23,8 @@ import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Callable
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import android.os.SystemClock
 
@@ -83,7 +84,7 @@ class DirectTranslator(
       mapOf("encoder.onnx" to 70092599L, "decoder.onnx" to 617488L, "joiner.onnx" to 336817L, "tokens.txt" to 6310L),
       emptyList())
 
-    private const val MAX_LATE_MS = 12000L
+    private const val MAX_LATE_MS = 20000L
     private const val VAD = "silero_vad.onnx"
     private const val VAD_SHA256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
 
@@ -103,7 +104,7 @@ class DirectTranslator(
       if (!is64()) return LIGHT
       val tv = (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-      return when (prefs(c).getString("model", null) ?: if (tv) "light" else "whisper") {
+      return when (prefs(c).getString("model", null) ?: if (tv) "light" else "big") {
         "whisper" -> WHISPER
         "light" -> LIGHT
         else -> BIG
@@ -416,9 +417,9 @@ class DirectTranslator(
   private var stillMs = 0L
   private var seq = 0L
   @Volatile private var shownSeq = 0L
-  /** طلبان متوازيان، وينتظر أحدث مقطع فقط: المشهد الفائت لا يُترجم متأخراً */
-  private val workers = ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
-    ArrayBlockingQueue<Runnable>(4), ThreadPoolExecutor.DiscardOldestPolicy())
+  private val workers = ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue<Runnable>())
+  private val display = Executors.newSingleThreadExecutor()
+  private var nextShowAt = 0L
 
   private fun toFloat(data: ByteArray, count: Int): FloatArray {
     val out = FloatArray(count)
@@ -458,8 +459,8 @@ class DirectTranslator(
         val rest = text.drop(sent).trim()
         // نرسل المقطع دون تصفير المحرك حتى لا تضيع الكلمات عند موضع القطع
         var cut = -1
-        if (end || (rest.isNotEmpty() && (stillMs >= 500 || rest.last() in ".?!؟。？！"))) cut = text.length
-        else if (rest.length >= 55 || rest.split(' ').size >= 10) {
+        if (end || (rest.isNotEmpty() && (stillMs >= 900 || rest.last() in ".?!؟。？！"))) cut = text.length
+        else if (rest.length >= 100 || rest.split(' ').size >= 18) {
           val space = text.lastIndexOf(' ')
           cut = if (space > sent) space else text.length // الكلمة الأخيرة قد تكون ناقصة
         }
@@ -473,23 +474,27 @@ class DirectTranslator(
     }
   }
 
-  /** يترجم المقطع فوراً؛ النتيجة المتأخرة أو الأقدم من المعروضة تُهمل */
+  /** الترجمة متوازية والعرض بترتيب الكلام: لا تُرمى جملة لأن التي بعدها سبقتها */
   private fun submitTr(text: String) {
     if (!enabled) return
     val id = ++seq
     val born = SystemClock.elapsedRealtime()
-    workers.execute {
+    val job = workers.submit(Callable {
+      if (!enabled || id <= shownSeq || SystemClock.elapsedRealtime() - born > MAX_LATE_MS) ""
+      else runCatching { engine(text) }.getOrElse { engine(text) } // إعادة محاولة واحدة
+    })
+    display.execute {
       if (!enabled || id <= shownSeq) return@execute
       try {
-        val t = engine(text)
-        synchronized(workers) {
-          if (enabled && t.isNotBlank() && id > shownSeq && SystemClock.elapsedRealtime() - born <= MAX_LATE_MS) {
-            shownSeq = id
-            onText(t.trim())
-          }
+        val t = job.get(MAX_LATE_MS, TimeUnit.MILLISECONDS).trim()
+        // مهلة قراءة للجملة السابقة، وتُلغى عند تراكم الانتظار
+        if (seq - id < 2) Thread.sleep((nextShowAt - SystemClock.elapsedRealtime()).coerceIn(0L, 2500L))
+        if (enabled && id > shownSeq && t.isNotEmpty()) {
+          onText(t)
+          nextShowAt = SystemClock.elapsedRealtime() + 800L + 35L * t.length
         }
       } catch (e: Exception) {
-        if (enabled && id > shownSeq) onText("تعذّرت الترجمة: ${e.message}")
+        if (enabled && id > shownSeq) onText("تعذّرت الترجمة: ${e.cause?.message ?: "المزوّد بطيء"}")
       }
     }
   }
