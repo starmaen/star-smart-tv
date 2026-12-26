@@ -215,7 +215,8 @@ class PlayerActivity : Activity() {
     caption.removeCallbacks(hideCaption)
     caption.text = text
     caption.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
-    caption.postDelayed(hideCaption, 9000)
+    // في الترجمة المباشرة تختفي الجملة بقدر وقت قراءتها حتى لا تبقى على مشهد آخر
+    caption.postDelayed(hideCaption, if (directMode) (1500L + 60L * text.length).coerceAtMost(6000L) else 9000L)
   }
 
   private fun choose(title: String, names: Array<String>, done: (Int) -> Unit) {
