@@ -214,12 +214,12 @@ class DirectTranslator(
 
   private var stepN = 0
 
-  private fun toFloat(data: ByteArray, off: Int, count: Int): FloatArray {
+  private fun toFloat(data: ByteArray, count: Int): FloatArray {
     val out = FloatArray(count)
     var i = 0
     while (i < count) {
-      val lo = data[off + i * 2].toInt() and 0xFF
-      val hi = data[off + i * 2 + 1].toInt() and 0xFF
+      val lo = data[i * 2].toInt() and 0xFF
+      val hi = data[i * 2 + 1].toInt() and 0xFF
       out[i] = (((hi shl 8) or lo).toShort()) / 32768f
       i++
     }
