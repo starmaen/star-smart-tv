@@ -67,10 +67,10 @@ class DirectTranslator(
     fun hasModel(c: Context): Boolean {
       val d = modelDir(c)
       if (!d.isDirectory) return false
-      if (!File(d, "tokens.txt").exists() || File(d, "tokens.txt").length() == 0) return false
+      if (!File(d, "tokens.txt").exists() || File(d, "tokens.txt").length() == 0L) return false
       return listOf("encoder", "decoder", "joiner").all {
         d.listFiles()?.any { f ->
-          f.isFile && f.length() > 0 &&
+          f.isFile && f.length() > 0L &&
             f.name.startsWith(it) && f.name.endsWith(".onnx")
         } == true
       }
