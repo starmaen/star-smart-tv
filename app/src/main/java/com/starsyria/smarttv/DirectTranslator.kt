@@ -170,15 +170,38 @@ class DirectTranslator(
   /**
    * الإعداد النهائي: يضمن وجود النموذج وينشئ الـ recognizer والـ stream.
    * يجب استدعاؤه من thread خلفية (لأن التنزيل قد يستغرق وقتاً).
-   * إذا فشل إنشاء الـ recognizer، يُبلغ بالسبب الحقيقي ويحتفظ بالنموذج (لا يُعيد التنزيل).
+   *
+   * السلامة: إذا فشل إنشاء الـ recognizer (نموذج تالف)، يحذف ONLY مجلد النموذج
+   * (app.filesDir/sherpa/...) ويعيد التنزيل مرة واحدة. هذا المجلد منفصل تماماً عن
+   * بيانات التطبيق (الباقات والمزوّدين في قواعد البيانات) فلا يتأثرون أبداً.
    */
   fun prepare(c: Context, onMsg: (String) -> Unit): Boolean {
     synchronized(lock) {
       if (modelReady) { startLocked(); return true }
     }
+    // المحاولة الأولى: تنزيل إن لزم ثم إنشاء الـ recognizer
+    var ok = tryCreateRecognizer(c, onMsg)
+    if (ok) return true
+
+    // فشل إنشاء الـ recognizer: النموذج قد يكون تالفاً.
+    // احذف ONLY مجلد النموذج (لا يلمس باقات/مزوّدين) وأعد التنزيل من الصفر، ثم حاول مرة واحدة.
+    onMsg("النموذج قد يكون تالفاً… إعادة تنزيله (بيانات التطبيق والباقات لا تتأثر)…")
     try {
-      val ok = ensureModel(c, onMsg)
-      if (!ok) { onMsg("تعذّر إعداد النموذج") ; return false }
+      modelDir(c).deleteRecursively()
+      File(c.filesDir, "sherpa/model.tar.bz2").delete()
+      ok = tryCreateRecognizer(c, onMsg)
+    } catch (e2: Exception) {
+      onMsg("تعذّر إنشاء الـ recognizer: ${e2.message ?: e2.javaClass.simpleName}")
+    }
+    if (!ok) onMsg("تعذّر تشغيل الترجمة المباشرة: فشل إنشاء الـ recognizer بعد إعادة التنزيل")
+    return ok
+  }
+
+  /** يضمن النموذج (ينزّل إن لم يكن موجوداً) وينشئ الـ recognizer؛ يُرجع true عند النجاح */
+  private fun tryCreateRecognizer(c: Context, onMsg: (String) -> Unit): Boolean {
+    return try {
+      val okModel = ensureModel(c, onMsg)
+      if (!okModel) { onMsg("تعذّر إعداد النموذج"); return false }
       synchronized(lock) {
         val d = modelDir(c)
         val enc = d.listFiles()?.firstOrNull { it.name.startsWith("encoder") && it.name.endsWith(".onnx") }
@@ -203,13 +226,11 @@ class DirectTranslator(
         recognizer = rec
         modelReady = true
         startLocked()
-        return true
+        true
       }
     } catch (e: Exception) {
-      // نُبلغ بالسبب الحقيقي ونحتفظ بالنموذج (لا نحذفه ولا نُعيد التنزيل،
-      // لأن إعادة التنزيل لن تحل مشكلة إنشاء الـ recognizer إذا كانت جوهرية)
       onMsg("تعذّر إنشاء الـ recognizer: ${e.message ?: e.javaClass.simpleName}")
-      return false
+      false
     }
   }
 
