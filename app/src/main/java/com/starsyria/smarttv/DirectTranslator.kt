@@ -43,7 +43,7 @@ class DirectTranslator(
   private var channels = 2
   private var pcm16 = true
   private val pending = ByteArrayOutputStream()
-  private val audio = LinkedBlockingDeque<Pair<FloatArray, Int>>(50)
+  private val audio = LinkedBlockingDeque<Pair<FloatArray, Int>>(150)
 
   private var recognizer: OnlineRecognizer? = null
   private var stream: OnlineStream? = null
@@ -339,6 +339,7 @@ class DirectTranslator(
       recognizer?.let { runCatching { it.release() } }; recognizer = null
       pending.reset()
       audio.clear()
+      sent = 0; seenLen = 0; stillMs = 0; lastShown = ""
       trQueue.clear(); trRunning = false
     }
   }
@@ -357,10 +358,18 @@ class DirectTranslator(
     val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
     val every = maxOf(1, rate / 16000)
     while (b.remaining() >= 2 * channels) {
-      var sum = 0
-      repeat(channels) { sum += b.short }
+      val start = b.position()
+      b.position(start + 2 * channels)
       if (stepN++ % every == 0) {
-        val s = sum / channels
+        val v = if (channels >= 6) {
+          // الترتيب: يسار، يمين، مركز… نأخذ المركز كاملاً مع قليل من الأمامية
+          b.getShort(start + 4) + (b.getShort(start) + b.getShort(start + 2)) * 35 / 100
+        } else {
+          var sum = 0
+          for (ch in 0 until channels) sum += b.getShort(start + 2 * ch)
+          sum / channels
+        }
+        val s = v.coerceIn(-32768, 32767)
         pending.write(s and 0xFF); pending.write((s shr 8) and 0xFF)
       }
     }
@@ -373,6 +382,12 @@ class DirectTranslator(
   }
 
   private var stepN = 0
+
+  // ما أُرسل للترجمة من النص الحالي، ومنذ متى لم يتغير
+  private var sent = 0
+  private var seenLen = 0
+  private var stillMs = 0L
+  private var lastShown = ""
 
   private fun toFloat(data: ByteArray, count: Int): FloatArray {
     val out = FloatArray(count)
@@ -397,21 +412,31 @@ class DirectTranslator(
         st.acceptWaveform(chunk.first, chunk.second)
         while (rec.isReady(st)) rec.decode(st)
         val text = rec.getResult(st).text.trim()
-        // لا نعرض النص الأصلي. ونقطع الكلام المتواصل حتى لا تتأخر الترجمة بانتظار سكتة
-        val long = text.length >= 90 || text.split(' ').size >= 15
-        if (rec.isEndpoint(st) || long) {
-          if (text.isNotEmpty()) submitTr(text)
-          rec.reset(st)
+        if (text.length != seenLen) { seenLen = text.length; stillMs = 0 }
+        else stillMs += chunk.first.size * 1000L / chunk.second
+        val end = rec.isEndpoint(st)
+        val rest = text.drop(sent).trim()
+        // نرسل المقطع دون تصفير المحرك حتى لا تضيع الكلمات عند موضع القطع
+        var cut = -1
+        if (end || (rest.isNotEmpty() && (stillMs >= 700 || rest.last() in ".?!؟。？！"))) cut = text.length
+        else if (rest.length >= 80 || rest.split(' ').size >= 14) {
+          val space = text.lastIndexOf(' ')
+          cut = if (space > sent) space else text.length // الكلمة الأخيرة قد تكون ناقصة
         }
+        if (cut >= 0) {
+          val part = text.substring(minOf(sent, cut), cut).trim()
+          if (part.any { it.isLetterOrDigit() }) submitTr(part)
+          sent = cut
+        }
+        if (end) { rec.reset(st); sent = 0; seenLen = 0; stillMs = 0 }
       }
     }
   }
 
-  /** يضيف جملة مفرغة لطابور الترجمة؛ يبقى أحدث جملة فقط لتجنب التراكم */
+  /** يضيف مقطعاً لطابور الترجمة. لا نحذف شيئاً: المتراكم يُدمج في طلب واحد */
   private fun submitTr(text: String) {
     synchronized(lock) {
       if (!enabled) return
-      while (trQueue.size >= 2) trQueue.removeFirst()
       trQueue.addLast(text)
       if (trRunning) return
       trRunning = true
@@ -423,12 +448,18 @@ class DirectTranslator(
     while (true) {
       val text = synchronized(lock) {
         if (!enabled) { trQueue.clear(); trRunning = false; null }
-        else trQueue.removeFirstOrNull() ?: run { trRunning = false; null }
+        else if (trQueue.isEmpty()) { trRunning = false; null }
+        else trQueue.joinToString(" ").also { trQueue.clear() }
       } ?: return
       try {
         if (enabled) {
           val t = engine(text)
-          if (enabled && t.isNotBlank()) onText(t)
+          if (enabled && t.isNotBlank()) {
+            // نُبقي الترجمة السابقة فوق الجديدة ليتسع الوقت لقراءتها
+            val prev = lastShown
+            lastShown = t.trim()
+            onText(if (prev.isEmpty() || prev.length > 120) lastShown else "$prev\n$lastShown")
+          }
         }
       } catch (e: Exception) {
         if (enabled) onText("تعذّرت الترجمة: ${e.message}") // لا نعرض النص الأصلي
