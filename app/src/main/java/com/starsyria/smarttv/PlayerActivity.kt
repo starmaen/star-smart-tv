@@ -253,16 +253,21 @@ class PlayerActivity : Activity() {
 
   private fun runDirect() {
     showCaption("جارٍ تجهيز الترجمة المباشرة…")
+    var lastMsg = ""
     thread {
       // prepare يضمن النموذج (ينزّل مرة واحدة فقط، مع استئناف وإعادة محاولة) ثم ينشئ الـ recognizer
-      val ok = runCatching { direct.prepare(this@PlayerActivity) { m -> runOnUiThread { showCaption(m) } } }
+      val ok = runCatching { direct.prepare(this@PlayerActivity) { m -> lastMsg = m; runOnUiThread { showCaption(m) } } }
         .getOrDefault(false)
       runOnUiThread {
         if (ok) {
           directMode = true
           translator.enabled = false
           showCaption("الترجمة المباشرة تعمل… يظهر النص فور الكلام")
-        } else if (!directMode) showCaption("تعذّر بدء الترجمة المباشرة: تحقق من اتصال الشبكة أو مزوّد الترجمة")
+        } else if (!directMode) {
+          // نعرض آخر رسالة تفصيلية حقيقية (ليست الرسالة المعممة) لتسهيل التشخيص
+          val msg = if (lastMsg.isNotBlank()) lastMsg else "تعذّر بدء الترجمة المباشرة: تحقق من النموذج أو الشبكّة"
+          showCaption("تعذّر تشغيل الترجمة المباشرة — $msg")
+        }
       }
     }
   }

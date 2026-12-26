@@ -88,7 +88,12 @@ class DirectTranslator(
           onMsg("جارٍ فك النموذج…")
           extract(tmp, dir)
           tmp.delete()
-          return hasModel(c)
+          // تحقق دقيق بعد الاستخراج: إذا لم يكتمل، أبلغ بالملفات الموجودة فعلاً
+          if (!hasModel(c)) {
+            val present = dir.listFiles()?.joinToString { "${it.name} (${it.length()} ب.)" } ?: "لا ملفات"
+            throw java.io.IOException("استخراج النموذج غير مكتمل. الملفات الحالية: $present")
+          }
+          return true
         } catch (e: Exception) {
           // يُحتفظ بالملف الجزئي ليُستأنف منه في المحاولة التالية بدل البدء من الصفر
           onMsg("تعذّر التنزيل (المحاولة $attempt): ${e.message}")
@@ -149,6 +154,7 @@ class DirectTranslator(
   /**
    * الإعداد النهائي: يضمن وجود النموذج وينشئ الـ recognizer والـ stream.
    * يجب استدعاؤه من thread خلفية (لأن التنزيل قد يستغرق وقتاً).
+   * إذا فشل إنشاء الـ recognizer (نموذج تالف/ناقص)، يحذف النموذج ويُعيد التنزيل مرة واحدة.
    */
   fun prepare(c: Context, onMsg: (String) -> Unit): Boolean {
     synchronized(lock) {
@@ -184,6 +190,20 @@ class DirectTranslator(
       }
     } catch (e: Exception) {
       onMsg("تعذّر إعداد النموذج: ${e.message ?: e.javaClass.simpleName}")
+      // النموذج قد يكون تالفاً/ناقصاً: نحذفه ونعيد التنزيل مرة واحدة تلقائياً
+      return retryAfterWipe(c, onMsg, e)
+    }
+  }
+
+  /** يحذف النموذج الموجود ويُعيد ensureModel مرة واحدة؛ يُرجع true إن نجح بعد الإعادة */
+  private fun retryAfterWipe(c: Context, onMsg: (String) -> Unit, cause: Exception): Boolean {
+    try {
+      onMsg("إعادة تنزيل النموذج (النسخة السابقة قد تكون تالفة)…")
+      modelDir(c).deleteRecursively()
+      File(c.filesDir, "sherpa/model.tar.bz2").delete()
+      return ensureModel(c, onMsg)
+    } catch (e2: Exception) {
+      onMsg("تعذّر إعداد النموذج نهائياً: ${e2.message ?: e2.javaClass.simpleName}")
       return false
     }
   }
