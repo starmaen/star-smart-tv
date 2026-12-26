@@ -252,10 +252,16 @@ class PlayerActivity : Activity() {
   }
 
   private fun runDirect() {
+    // إذا لم يكن النموذج مثبّتاً، نُبلغ ونُرسله للإعدادات لتجنب تنزيل متكرر
+    if (!DirectTranslator.verifyModel(this)) {
+      showCaption("النموذج غير مثبّت. اذهب للإعدادات → الترجمة المباشرة → تثبيت النموذج")
+      Toast.makeText(this, "ثبّت النموذج أولاً من: الإعدادات › الترجمة المباشرة", Toast.LENGTH_LONG).show()
+      return
+    }
     showCaption("جارٍ تجهيز الترجمة المباشرة…")
     var lastMsg = ""
     thread {
-      // prepare يضمن النموذج (ينزّل مرة واحدة فقط، مع استئناف وإعادة محاولة) ثم ينشئ الـ recognizer
+      // prepare يستخدم النموذج المثبت مسبقاً وينشئ الـ recognizer (لا يُنزّل إن كان موجوداً)
       val ok = runCatching { direct.prepare(this@PlayerActivity) { m -> lastMsg = m; runOnUiThread { showCaption(m) } } }
         .getOrDefault(false)
       runOnUiThread {
@@ -265,7 +271,7 @@ class PlayerActivity : Activity() {
           showCaption("الترجمة المباشرة تعمل… يظهر النص فور الكلام")
         } else if (!directMode) {
           // نعرض آخر رسالة تفصيلية حقيقية (ليست الرسالة المعممة) لتسهيل التشخيص
-          val msg = if (lastMsg.isNotBlank()) lastMsg else "تعذّر بدء الترجمة المباشرة: تحقق من النموذج أو الشبكّة"
+          val msg = if (lastMsg.isNotBlank()) lastMsg else "تعذّر بدء الترجمة المباشرة: تحقق من النموذج"
           showCaption("تعذّر تشغيل الترجمة المباشرة — $msg")
         }
       }

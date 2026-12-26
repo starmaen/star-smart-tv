@@ -128,7 +128,7 @@ class HomeActivity : Activity() {
   }
 
   private fun settings() = pick("الإعدادات",
-    listOf("الترجمة", "الترجمة بالذكاء", "إعدادات المشغل", "مزوّدو الذكاء", "الباقات", "توفير الإنترنت", "التشغيل في الخلفية", "حول")) { i ->
+    listOf("الترجمة", "الترجمة المباشرة (المجانية)", "الترجمة بالذكاء", "إعدادات المشغل", "مزوّدو الذكاء", "الباقات", "توفير الإنترنت", "التشغيل في الخلفية", "حول")) { i ->
     when (i) {
       0 -> pick("الترجمة", listOf("لغة الترجمة المفضلة", "حجم نص الترجمة الذكية", "لونه", "موقعه")) { n ->
         when (n) {
@@ -139,17 +139,86 @@ class HomeActivity : Activity() {
           else -> choose("الموقع", "pos", listOf("أسفل", "وسط", "أعلى"), listOf(0, 1, 2))
         }
       }
-      1 -> choose("تشغيل الترجمة الذكية تلقائياً", "ai_auto", listOf("نعم", "لا"), listOf(true, false))
-      2 -> pick("المشغل", listOf("أبعاد الصورة", "اتجاه الشاشة")) { n ->
+      1 -> directSettings()
+      2 -> choose("تشغيل الترجمة الذكية تلقائياً", "ai_auto", listOf("نعم", "لا"), listOf(true, false))
+      3 -> pick("المشغل", listOf("أبعاد الصورة", "اتجاه الشاشة")) { n ->
         if (n == 0) Toast.makeText(this, "اضبط العرض من زري ⛶ العرض و 🎚 ضبط داخل المشغل، ويُحفظ لكل وضع", Toast.LENGTH_LONG).show()
         else choose("الاتجاه", "landscape", listOf("تلقائي", "أفقي دائماً"), listOf(false, true))
       }
-      3 -> ProviderMenu(this).show()
-      4 -> browse(Playlist.LIVE, "packages")
-      5 -> choose("توفير الإنترنت (أخف جودة وتخزين أكبر)", "saver", listOf("تشغيل", "إيقاف"), listOf(true, false))
-      6 -> choose("استمرار الصوت عند الخروج من التطبيق", "bg", listOf("تشغيل", "إيقاف"), listOf(true, false))
+      4 -> ProviderMenu(this).show()
+      5 -> browse(Playlist.LIVE, "packages")
+      6 -> choose("توفير الإنترنت (أخف جودة وتخزين أكبر)", "saver", listOf("تشغيل", "إيقاف"), listOf(true, false))
+      7 -> choose("استمرار الصوت عند الخروج من التطبيق", "bg", listOf("تشغيل", "إيقاف"), listOf(true, false))
       else -> AlertDialog.Builder(this).setTitle("Star Smart TV").setMessage("Star Syria\nstarsyria2500@gmail.com").show()
     }
+  }
+
+  /** الترجمة المباشرة المجانية: تثبيت النموذج وفحصه من الإعدادات (بدون تشغيل اللاعب) */
+  private fun directSettings() {
+    val installed = DirectTranslator.verifyModel(this)
+    pick("الترجمة المباشرة (المجانية)", listOf(
+      if (installed) "✓ النموذج مثبّت وجاهز" else "✗ النموذج غير مثبّت",
+      "تثبيت / تحديث النموذج", "التحقق من النموذج", "حذف النموذج", "معلومات"
+    )) { i ->
+      when (i) {
+        0 -> Toast.makeText(this,
+          if (installed) "النموذج مثبّت على الجهاز وجاهز، استخدم الترجمة المباشرة من المشغل"
+          else "لم يتم تثبيت النموذج بعد. اختر «تثبيت / تحديث النموذج»", Toast.LENGTH_LONG).show()
+        1 -> installModelDialog()
+        2 -> verifyModelDialog()
+        3 -> deleteModel()
+        else -> AlertDialog.Builder(this).setTitle("الترجمة المباشرة (المجانية)")
+          .setMessage("ترجمة صوتية مباشرة مجانية بالكامل على الجهاز:\n\n• التفريغ الصوتي لحظي ومباشر على الجهاز (sherpa-onnx).\n• لا تحتاج شبكة أثناء التشغيل بعد التثبيت.\n• النموذج يُنزّل مرة واحدة (259 م.ب تقريباً).\n• المزوّدون الحاليون يظلون كخيار ثانٍ.\n\nثبّت النموذج من هنا، ثم شغّله من قائمة «ترجمة AI» في المشغل.").show()
+      }
+    }
+  }
+
+  /** تثبيت/تحديث النموذج مع عرض تقدم واضح */
+  private fun installModelDialog() {
+    val dlg = android.app.ProgressDialog(this)
+    dlg.setTitle("تثبيت النموذج")
+    dlg.setMessage("جارٍ التحضير…")
+    dlg.setCancelable(false)
+    dlg.show()
+    val ctx = this
+    thread {
+      val ok = DirectTranslator.installModel(ctx) { m ->
+        runOnUiThread { dlg.message = m }
+      }
+      runOnUiThread {
+        dlg.dismiss()
+        if (ok) {
+          Toast.makeText(ctx, "تم تثبيت النموذج بنجاح. شغّل الترجمة المباشرة من المشغل.", Toast.LENGTH_LONG).show()
+          directSettings()
+        } else {
+          Toast.makeText(ctx, "تعذّر تثبيت النموذج. تحقق من الشبكة وحاول مرة أخرى.", Toast.LENGTH_LONG).show()
+        }
+      }
+    }
+  }
+
+  /** التحقق من أن النموذج مثبّت وسليم */
+  private fun verifyModelDialog() {
+    val ok = DirectTranslator.verifyModel(this)
+    AlertDialog.Builder(this).setTitle("التحقق من النموذج")
+      .setMessage(if (ok) "✓ النموذج مثبّت وسليم على الجهاز.\n\nيمكنك شغّل الترجمة المباشرة من قائمة «ترجمة AI» في المشغل."
+      else "✗ النموذج غير مثبّت أو غير سليم.\n\nاختر «تثبيت / تحديث النموذج» لتثبيته.").show()
+  }
+
+  /** حذف النموذج فقط (لا يلمس باقات/مزوّدين) */
+  private fun deleteModel() {
+    AlertDialog.Builder(this).setTitle("حذف النموذج")
+      .setMessage("سيتم حذف نموذج الترجمة المباشرة فقط (259 م.ب).\n\nباقاتك ومزوّداتك لا تتأثر. هل تريد المتابعة؟")
+      .setPositiveButton("حذف") { _, _ ->
+        thread {
+          DirectTranslator.modelDir(this).deleteRecursively()
+          runOnUiThread {
+            Toast.makeText(this, "تم حذف النموذج.", Toast.LENGTH_SHORT).show()
+            directSettings()
+          }
+        }
+      }
+      .setNegativeButton("إلغاء", null).show()
   }
 }
 

@@ -94,6 +94,11 @@ class DirectTranslator(
           attempt++
           try {
             download(tmp, url, onMsg)
+            // تحقق سلامة الملف قبل الاستخراج: إذا كان تالفاً، احذفه وأعد التنزيل من الصفر
+            if (!verifyArchive(tmp)) {
+              tmp.delete()
+              throw java.io.IOException("ملف النموذج تالف (bzip2/tar غير صالح)")
+            }
             onMsg("جارٍ فك النموذج…")
             // احذف أي استخراج سابق ناقص قبل إعادة الاستخراج (تجنب تراكم ملفات نصف مكتملة)
             dir.deleteRecursively()
@@ -122,21 +127,26 @@ class DirectTranslator(
     }
 
     /** ينزّل الملف من الصفر (لا استئناف، لأنه قد ينتج ملفاً تالفاً) ويُرسل نسبة التقدم */
+    /** ينزّل الملف باستئناف من الملف الجزئي إن وُجد، مع تحقق التكامل في النهاية (لا ينتج ملفاً تالفاً) */
     private fun download(tmp: File, url: String, onMsg: (String) -> Unit) {
-      tmp.delete()
+      val existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
       val conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 20000
         readTimeout = 300000
         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
+        if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
       }
       conn.instanceFollowRedirects = true
-      if (conn.responseCode != 200) throw java.io.IOException("HTTP ${conn.responseCode}")
-      val total = conn.contentLength.toLong()
+      // 416: الملف الجزئي أكبر من الحجم الكامل (تلف) → يحذفه المراقب ويعيد من الصفر
+      if (conn.responseCode == 416) { tmp.delete(); throw java.io.IOException("HTTP 416 (ملف جزئي تالف)") }
+      if (conn.responseCode != 200 && conn.responseCode != 206) throw java.io.IOException("HTTP ${conn.responseCode}")
+      val resume = conn.responseCode == 206 && existing > 0
+      val total = if (resume) existing + conn.contentLength.toLong() else conn.contentLength.toLong()
       val input = conn.inputStream
-      FileOutputStream(tmp).use { out ->
+      FileOutputStream(tmp, resume).use { out ->
         val buf = ByteArray(32768)
-        var read = 0L
+        var read = existing
         while (true) {
           val n = input.read(buf)
           if (n < 0) break
@@ -145,9 +155,19 @@ class DirectTranslator(
           if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total).toInt()}%")
           else if (read % (1024 * 1024 * 4) < 32768) onMsg("جارٍ تنزيل النموذج…")
         }
+        // تحقق التكامل: حجم الملف النهائي يجب أن يساوي الحجم الكلي المتوقع
+        if (total > 0 && tmp.length() != total) {
+          throw java.io.IOException("ملف النموذج غير مكتمل: المطلوب $total ب.، الموجود ${tmp.length()} ب.")
+        }
       }
       input.close(); conn.disconnect()
     }
+
+    /** يتحقق من صلاحية الملف (bzip2 + tar) بقراءة أول عنصر؛ يُرجع true إذا كان سليماً */
+    private fun verifyArchive(f: File): Boolean = try {
+      TarArchiveInputStream(BZip2CompressorInputStream(FileInputStream(f))).use { tar -> tar.nextEntry }
+      true
+    } catch (e: Exception) { false }
 
     /** يستخرج الملفات المطلوبة فقط (encoder/decoder/joiner/tokens) إلى المجلد المحدد */
     private fun extract(tmp: File, dir: File) {
@@ -165,6 +185,23 @@ class DirectTranslator(
         }
       }
     }
+
+    /**
+     * تثبيت النموذج من الإعدادات (بدون تشغيل اللاعب): ينزّل ويستخرج ويتحقّق.
+     * يعمل على thread خلفية. يُرسل التقدم عبر onMsg، ويُرجع true عند النجاح.
+     * هذه الدالة آمنة: تحذف ONLY مجلد النموذج عند الحاجة، ولا تلمس باقات/مزوّدين.
+     */
+    fun installModel(c: Context, onMsg: (String) -> Unit): Boolean {
+      return try {
+        ensureModel(c, onMsg)
+      } catch (e: Exception) {
+        onMsg("تعذّر تثبيت النموذج: ${e.message ?: e.javaClass.simpleName}")
+        false
+      }
+    }
+
+    /** فحص سريع: هل النموذج مثبّت وسليم (ملفات موجودة غير صفرية)؟ */
+    fun verifyModel(c: Context): Boolean = hasModel(c)
   }
 
   /**
