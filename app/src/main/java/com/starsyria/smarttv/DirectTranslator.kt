@@ -66,10 +66,14 @@ class DirectTranslator(
     /** هل النموذج موجود ومكتمل؟ */
     fun hasModel(c: Context): Boolean {
       val d = modelDir(c)
-      return d.isDirectory && listOf("tokens.txt").all { File(d, it).exists() } &&
-        listOf("encoder", "decoder", "joiner").all {
-          d.listFiles()?.any { f -> f.isFile && f.name.startsWith(it) && f.name.endsWith(".onnx") } == true
-        }
+      if (!d.isDirectory) return false
+      if (!File(d, "tokens.txt").exists() || File(d, "tokens.txt").length() == 0) return false
+      return listOf("encoder", "decoder", "joiner").all {
+        d.listFiles()?.any { f ->
+          f.isFile && f.length() > 0 &&
+            f.name.startsWith(it) && f.name.endsWith(".onnx")
+        } == true
+      }
     }
 
     /**
@@ -91,6 +95,9 @@ class DirectTranslator(
           try {
             download(tmp, url, onMsg)
             onMsg("جارٍ فك النموذج…")
+            // احذف أي استخراج سابق ناقص قبل إعادة الاستخراج (تجنب تراكم ملفات نصف مكتملة)
+            dir.deleteRecursively()
+            dir.mkdirs()
             extract(tmp, dir)
             tmp.delete()
             // تحقق دقيق بعد الاستخراج: إذا لم يكتمل، أبلغ بالملفات الموجودة فعلاً
@@ -101,7 +108,8 @@ class DirectTranslator(
             return true
           } catch (e: Exception) {
             lastErr = e.message ?: e.javaClass.simpleName
-            // يُحتفظ بالملف الجزئي ليُستأنف منه في المحاولة التالية بدل البدء من الصفر
+            // احذف الملف الجزئي والاستخراج الناقص: كل محاولة تبدأ من الصفر
+            tmp.delete()
             onMsg("تعذّر التنزيل (المحاولة $attempt): $lastErr")
           }
         }
@@ -113,24 +121,22 @@ class DirectTranslator(
       return false
     }
 
-    /** ينزّل الملف باستئناف من الملف الجزئي إن وجد، ويُرسل نسبة التقدم */
+    /** ينزّل الملف من الصفر (لا استئناف، لأنه قد ينتج ملفاً تالفاً) ويُرسل نسبة التقدم */
     private fun download(tmp: File, url: String, onMsg: (String) -> Unit) {
-      val existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
+      tmp.delete()
       val conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 20000
         readTimeout = 300000
         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
-        if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
       }
       conn.instanceFollowRedirects = true
-      if (conn.responseCode != 200 && conn.responseCode != 206) throw java.io.IOException("HTTP ${conn.responseCode}")
-      val resume = conn.responseCode == 206 && existing > 0
-      val total = if (resume) existing + conn.contentLength.toLong() else conn.contentLength.toLong()
+      if (conn.responseCode != 200) throw java.io.IOException("HTTP ${conn.responseCode}")
+      val total = conn.contentLength.toLong()
       val input = conn.inputStream
-      FileOutputStream(tmp, resume).use { out ->
+      FileOutputStream(tmp).use { out ->
         val buf = ByteArray(32768)
-        var read = existing
+        var read = 0L
         while (true) {
           val n = input.read(buf)
           if (n < 0) break
@@ -164,7 +170,7 @@ class DirectTranslator(
   /**
    * الإعداد النهائي: يضمن وجود النموذج وينشئ الـ recognizer والـ stream.
    * يجب استدعاؤه من thread خلفية (لأن التنزيل قد يستغرق وقتاً).
-   * إذا فشل إنشاء الـ recognizer (نموذج تالف/ناقص)، يحذف النموذج ويُعيد التنزيل مرة واحدة.
+   * إذا فشل إنشاء الـ recognizer، يُبلغ بالسبب الحقيقي ويحتفظ بالنموذج (لا يُعيد التنزيل).
    */
   fun prepare(c: Context, onMsg: (String) -> Unit): Boolean {
     synchronized(lock) {
@@ -187,7 +193,8 @@ class DirectTranslator(
               encoder = enc.absolutePath, decoder = dec.absolutePath, joiner = join.absolutePath
             ),
             tokens = File(d, "tokens.txt").absolutePath,
-            numThreads = 2, provider = "cpu"
+            numThreads = 2, provider = "cpu",
+            modelType = "zipformer"
           ),
           enableEndpoint = true
         )
@@ -199,21 +206,9 @@ class DirectTranslator(
         return true
       }
     } catch (e: Exception) {
-      onMsg("تعذّر إعداد النموذج: ${e.message ?: e.javaClass.simpleName}")
-      // النموذج قد يكون تالفاً/ناقصاً: نحذفه ونعيد التنزيل مرة واحدة تلقائياً
-      return retryAfterWipe(c, onMsg, e)
-    }
-  }
-
-  /** يحذف النموذج الموجود ويُعيد ensureModel مرة واحدة؛ يُرجع true إن نجح بعد الإعادة */
-  private fun retryAfterWipe(c: Context, onMsg: (String) -> Unit, cause: Exception): Boolean {
-    try {
-      onMsg("إعادة تنزيل النموذج (النسخة السابقة قد تكون تالفة)…")
-      modelDir(c).deleteRecursively()
-      File(c.filesDir, "sherpa/model.tar.bz2").delete()
-      return ensureModel(c, onMsg)
-    } catch (e2: Exception) {
-      onMsg("تعذّر إعداد النموذج نهائياً: ${e2.message ?: e2.javaClass.simpleName}")
+      // نُبلغ بالسبب الحقيقي ونحتفظ بالنموذج (لا نحذفه ولا نُعيد التنزيل،
+      // لأن إعادة التنزيل لن تحل مشكلة إنشاء الـ recognizer إذا كانت جوهرية)
+      onMsg("تعذّر إنشاء الـ recognizer: ${e.message ?: e.javaClass.simpleName}")
       return false
     }
   }
