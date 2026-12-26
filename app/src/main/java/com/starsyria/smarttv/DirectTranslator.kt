@@ -397,10 +397,12 @@ class DirectTranslator(
         st.acceptWaveform(chunk.first, chunk.second)
         while (rec.isReady(st)) rec.decode(st)
         val text = rec.getResult(st).text.trim()
-        if (rec.isEndpoint(st)) {
+        // لا نعرض النص الأصلي. ونقطع الكلام المتواصل حتى لا تتأخر الترجمة بانتظار سكتة
+        val long = text.length >= 90 || text.split(' ').size >= 15
+        if (rec.isEndpoint(st) || long) {
           if (text.isNotEmpty()) submitTr(text)
           rec.reset(st)
-        } else if (text.isNotEmpty()) onText(text)
+        }
       }
     }
   }
@@ -409,7 +411,7 @@ class DirectTranslator(
   private fun submitTr(text: String) {
     synchronized(lock) {
       if (!enabled) return
-      while (trQueue.size >= 1) trQueue.removeFirst()
+      while (trQueue.size >= 2) trQueue.removeFirst()
       trQueue.addLast(text)
       if (trRunning) return
       trRunning = true
@@ -429,7 +431,7 @@ class DirectTranslator(
           if (enabled && t.isNotBlank()) onText(t)
         }
       } catch (e: Exception) {
-        if (enabled) onText(text) // في حال فشل الترجمة نُبقي النص الأصلي ليريه المستخدم
+        if (enabled) onText("تعذّرت الترجمة: ${e.message}") // لا نعرض النص الأصلي
       }
     }
   }

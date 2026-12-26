@@ -268,7 +268,7 @@ class PlayerActivity : Activity() {
         if (ok) {
           directMode = true
           translator.enabled = false
-          showCaption("الترجمة المباشرة تعمل… يظهر النص فور الكلام")
+          showCaption("الترجمة المباشرة تعمل… تظهر العربية بعد كل جملة")
         } else if (!directMode) {
           // نعرض آخر رسالة تفصيلية حقيقية (ليست الرسالة المعممة) لتسهيل التشخيص
           val msg = if (lastMsg.isNotBlank()) lastMsg else "تعذّر بدء الترجمة المباشرة: تحقق من النموذج"
