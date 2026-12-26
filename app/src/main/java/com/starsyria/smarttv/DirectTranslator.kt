@@ -82,10 +82,10 @@ class DirectTranslator(
       if (hasModel(c)) { onMsg("النموذج محفوظ على الجهاز، لا حاجة للتنزيل"); return true }
       val dir = modelDir(c).apply { if (!exists()) mkdirs() }
       val tmp = File(c.filesDir, "sherpa/model.tar.bz2")
+      var lastErr = ""
       for (url in MODEL_URLS) {
         onMsg("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
         var attempt = 0
-        var lastErr = ""
         while (attempt < 3) {
           attempt++
           try {
