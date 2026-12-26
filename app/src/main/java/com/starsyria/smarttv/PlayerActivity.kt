@@ -45,6 +45,17 @@ class PlayerActivity : Activity() {
   private lateinit var caption: TextView
   private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
   private val translator = LiveTranslator({ Providers.translateAny(this, it) }) { t -> runOnUiThread { showCaption(t) } }
+  private val direct = DirectTranslator({ Providers.translateText(this, it) }) { t -> runOnUiThread { showCaption(t) } }
+  private var directMode = false
+  // يوجّه صوت المشغّل إلى الترجمة المباشرة (المجانية على الجهاز) أو إلى المزوّدين الحاليين بحسب الوضع
+  private val sink = object : TeeAudioProcessor.AudioBufferSink {
+    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+      if (directMode) direct.flush(sampleRateHz, channelCount, encoding) else translator.flush(sampleRateHz, channelCount, encoding)
+    }
+    override fun handleBuffer(buffer: ByteBuffer) {
+      if (directMode) direct.handleBuffer(buffer) else translator.handleBuffer(buffer)
+    }
+  }
   private val hideCaption = Runnable { caption.visibility = View.GONE }
 
   override fun onCreate(saved: Bundle?) {
@@ -212,17 +223,51 @@ class PlayerActivity : Activity() {
   }
 
   private fun aiMenu() {
+    val directLabel = if (directMode) "إيقاف الترجمة المباشرة" else "تشغيل الترجمة المباشرة (مجانية)"
     val toggle = if (translator.enabled) "إيقاف الترجمة" else "تشغيل الترجمة"
-    choose("ترجمة AI", arrayOf(toggle, "المزوّدون (فحص واختيار)", "حجم النص", "لون النص", "موقع النص")) { i ->
+    choose("ترجمة AI", arrayOf(directLabel, toggle, "المزوّدون (فحص واختيار)", "حجم النص", "لون النص", "موقع النص")) { i ->
       when (i) {
-        0 -> if (translator.enabled) { translator.enabled = false; showCaption("") } else enableAi()
-        1 -> ProviderMenu(this).show()
-        2 -> choose("الحجم", arrayOf("صغير", "متوسط", "كبير", "كبير جداً")) {
+        0 -> toggleDirect()
+        1 -> if (translator.enabled) { translator.enabled = false; showCaption("") } else enableAi()
+        2 -> ProviderMenu(this).show()
+        3 -> choose("الحجم", arrayOf("صغير", "متوسط", "كبير", "كبير جداً")) {
           prefs.edit().putInt("size", listOf(15, 20, 26, 34)[it]).apply(); styleCaption() }
-        3 -> choose("اللون", arrayOf("أبيض", "أصفر", "أخضر", "سماوي")) {
+        4 -> choose("اللون", arrayOf("أبيض", "أصفر", "أخضر", "سماوي")) {
           prefs.edit().putInt("color", listOf(-1, 0xFFFFEB3B.toInt(), 0xFF69F0AE.toInt(), 0xFF40C4FF.toInt())[it]).apply()
           styleCaption() }
-        4 -> choose("الموقع", arrayOf("أسفل", "وسط", "أعلى")) { prefs.edit().putInt("pos", it).apply(); styleCaption() }
+        5 -> choose("الموقع", arrayOf("أسفل", "وسط", "أعلى")) { prefs.edit().putInt("pos", it).apply(); styleCaption() }
+      }
+    }
+  }
+
+  /** التبديل بين الترجمة المباشرة المجانية (على الجهاز) والمزوّدين الحاليين كخيار ثانٍ */
+  private fun toggleDirect() {
+    if (directMode) {
+      direct.release()
+      directMode = false
+      showCaption("")
+      return
+    }
+    if (DirectTranslator.hasModel(this)) runDirect()
+    else {
+      showCaption("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
+      thread {
+        val ok = DirectTranslator.ensureModel(this@PlayerActivity) { m -> runOnUiThread { showCaption(m) } }
+        runOnUiThread { if (ok) runDirect() else showCaption("تعذّر تنزيل النموذج: تحقق من اتصال الشبكة") }
+      }
+    }
+  }
+
+  private fun runDirect() {
+    showCaption("جارٍ تجهيز الترجمة المباشرة…")
+    thread {
+      val ok = direct.prepare(this@PlayerActivity) { m -> runOnUiThread { showCaption(m) } }
+      runOnUiThread {
+        if (ok) {
+          directMode = true
+          translator.enabled = false
+          showCaption("الترجمة المباشرة تعمل… يظهر النص فور الكلام")
+        } else if (!directMode) showCaption("تعذّر بدء الترجمة المباشرة")
       }
     }
   }
@@ -233,6 +278,8 @@ class PlayerActivity : Activity() {
       Toast.makeText(this, "faster-whisper للتفريغ فقط: أضف مزوّد ترجمة (Gemini أو نصي أو LibreTranslate)", Toast.LENGTH_LONG).show()
       ProviderMenu(this).show(); return
     }
+    direct.enabled = false
+    directMode = false
     translator.enabled = true
     showCaption("الترجمة تعمل… يظهر النص بعد عدة ثوانٍ")
   }
@@ -368,7 +415,7 @@ class PlayerActivity : Activity() {
       override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
           enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
-          .setAudioProcessors(arrayOf<AudioProcessor>(TeeAudioProcessor(translator))).build()
+          .setAudioProcessors(arrayOf<AudioProcessor>(TeeAudioProcessor(sink))).build()
     }
         val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
       .setUserAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
@@ -421,6 +468,7 @@ class PlayerActivity : Activity() {
 
   override fun onDestroy() {
     caption.removeCallbacks(sleep)
+    direct.release()
     if (Background.detached && Background.owner == System.identityHashCode(this) && isFinishing) {
       Background.releaseDetached(this)  // مثلاً انتهى مؤقت النوم أثناء التشغيل في الخلفية
       player = null

@@ -1,0 +1,282 @@
+package com.starsyria.smarttv
+
+import android.content.Context
+import androidx.media3.common.C
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
+
+/**
+ * ترجمة مباشرة مجانية بالكامل:
+ * 1) التفريغ الصوتي يتم على الجهاز نفسه عبر sherpa-onnx (متدفق، لحظي، بلا شبكة ولا تكلفة).
+ * 2) النص المفرغ يُترجم فور انتهاء الجملة بمزوّد نصي (LibreTranslate أو Gemini نصي أو أي مزوّد "text").
+ *
+ * النموذج يُنزّل مرة واحدة (259 م.ب تقريباً) ويُحفظ داخل التطبيق، ثم يعمل إلى الأبد دون اتصال.
+ * المزوّدون الحاليون (LiveTranslator) يبقون كما هم كخيار ثانٍ.
+ */
+class DirectTranslator(
+  private val engine: (String) -> String,
+  private val onText: (String) -> Unit
+) : TeeAudioProcessor.AudioBufferSink {
+  @Volatile var enabled = false
+    private set
+  private val lock = Any()
+  private var rate = 48000
+  private var channels = 2
+  private var pcm16 = true
+  private val pending = ByteArrayOutputStream()
+
+  private var recognizer: OnlineRecognizer? = null
+  private var stream: OnlineStream? = null
+  private var modelReady = false
+
+  private val asr = Executors.newSingleThreadExecutor()
+  private val tr = Executors.newSingleThreadExecutor()
+  private val trQueue = ArrayDeque<String>()
+  private var trRunning = false
+
+  // ------------------------------------------------------------------ النموذج
+
+  companion object {
+    private const val MODEL_DIR = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"
+    private const val MODEL_URL =
+      "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/" +
+        "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2"
+
+    fun modelDir(c: Context) = File(c.filesDir, "sherpa/$MODEL_DIR")
+
+    /** هل النموذج موجود ومكتمل؟ */
+    fun hasModel(c: Context): Boolean {
+      val d = modelDir(c)
+      return d.isDirectory && listOf("tokens.txt").all { File(d, it).exists() } &&
+        listOf("encoder", "decoder", "joiner").all {
+          d.listFiles()?.any { f -> f.isFile && f.name.startsWith(it) && f.name.endsWith(".onnx") } == true
+        }
+    }
+
+    /**
+     * ينزّل النموذج (مرة واحدة) ويفرّغه. يعمل على أي thread خلفية.
+     * يُرجع true عند النجاح، ويُرسل رسالة التقدم عبر onMsg.
+     */
+    fun ensureModel(c: Context, onMsg: (String) -> Unit): Boolean {
+      if (hasModel(c)) { onMsg("النموذج جاهز"); return true }
+      val dir = modelDir(c).apply { if (!exists()) mkdirs() }
+      val tmp = File(c.filesDir, "sherpa/model.tar.bz2")
+      try {
+        onMsg("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
+        val conn = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+          requestMethod = "GET"
+          connectTimeout = 15000
+          readTimeout = 60000
+          setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
+        }
+        conn.instanceFollowRedirects = true
+        if (conn.responseCode != 200) throw java.io.IOException("HTTP ${conn.responseCode}")
+        val total = conn.contentLength.toLong()
+        val input = conn.inputStream
+        val out = FileOutputStream(tmp)
+        val buf = ByteArray(16384)
+        var read = 0L
+        while (true) {
+          val n = input.read(buf)
+          if (n < 0) break
+          out.write(buf, 0, n)
+          read += n
+          if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total)}%")
+          else if (read % (1024 * 1024 * 4) < 16384) onMsg("جارٍ تنزيل النموذج…")
+        }
+        out.close(); input.close(); conn.disconnect()
+
+        onMsg("جارٍ فك النموذج…")
+        TarArchiveInputStream(BZip2CompressorInputStream(FileInputStream(tmp))).use { tar ->
+          var entry = tar.nextEntry
+          while (entry != null) {
+            if (entry.isFile) {
+              val name = entry.name
+              val keep = name.endsWith("tokens.txt") ||
+                (name.endsWith(".onnx") &&
+                  (name.contains("encoder") || name.contains("decoder") || name.contains("joiner")))
+              if (keep) FileOutputStream(File(dir, File(name).name)).use { f -> tar.copyTo(f) }
+            }
+            entry = tar.nextEntry
+          }
+        }
+        tmp.delete()
+        return hasModel(c)
+      } catch (e: Exception) {
+        tmp.delete()
+        throw e
+      }
+    }
+  }
+
+  /**
+   * الإعداد النهائي: يضمن وجود النموذج وينشئ الـ recognizer والـ stream.
+   * يجب استدعاؤه من thread خلفية (لأن التنزيل قد يستغرق وقتاً).
+   */
+  fun prepare(c: Context, onMsg: (String) -> Unit): Boolean {
+    synchronized(lock) {
+      if (modelReady) { startLocked(); return true }
+    }
+    try {
+      val ok = ensureModel(c, onMsg)
+      if (!ok) { onMsg("تعذّر إعداد النموذج") ; return false }
+      synchronized(lock) {
+        val d = modelDir(c)
+        val enc = d.listFiles()?.firstOrNull { it.name.startsWith("encoder") && it.name.endsWith(".onnx") }
+          ?: error("ملف الـ encoder غير موجود")
+        val dec = d.listFiles()?.firstOrNull { it.name.startsWith("decoder") && it.name.endsWith(".onnx") }
+          ?: error("ملف الـ decoder غير موجود")
+        val join = d.listFiles()?.firstOrNull { it.name.startsWith("joiner") && it.name.endsWith(".onnx") }
+          ?: error("ملف الـ joiner غير موجود")
+        val config = OnlineRecognizerConfig(
+          modelConfig = OnlineModelConfig(
+            transducer = OnlineTransducerModelConfig(
+              encoder = enc.absolutePath, decoder = dec.absolutePath, joiner = join.absolutePath
+            ),
+            tokens = File(d, "tokens.txt").absolutePath,
+            numThreads = 2, provider = "cpu"
+          ),
+          enableEndpoint = true
+        )
+        val rec = OnlineRecognizer(null, config)
+        stream = rec.createStream()
+        recognizer = rec
+        modelReady = true
+        startLocked()
+        return true
+      }
+    } catch (e: Exception) {
+      onMsg("تعذّر إعداد النموذج: ${e.message ?: e.javaClass.simpleName}")
+      return false
+    }
+  }
+
+  private fun startLocked() {
+    if (!enabled) { enabled = true; asr.execute { loop() } }
+  }
+
+  fun release() {
+    synchronized(lock) {
+      enabled = false
+      stream?.let { runCatching { it.release() } }; stream = null
+      recognizer?.let { runCatching { it.release() } }; recognizer = null
+      pending.reset()
+      trQueue.clear(); trRunning = false
+    }
+  }
+
+  // ------------------------------------------------------------------ الصوت
+
+  override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+    synchronized(lock) {
+      rate = sampleRateHz; channels = channelCount; pcm16 = encoding == C.ENCODING_PCM_16BIT
+      pending.reset(); stepN = 0
+    }
+  }
+
+  override fun handleBuffer(buffer: ByteBuffer) {
+    if (!enabled || !pcm16) return
+    val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+    val every = maxOf(1, rate / 16000)
+    while (b.remaining() >= 2 * channels) {
+      var sum = 0
+      repeat(channels) { sum += b.short }
+      if (stepN++ % every == 0) {
+        val s = sum / channels
+        pending.write(s and 0xFF); pending.write((s shr 8) and 0xFF)
+      }
+    }
+    // كل 100 مللي ثانية (1600 عينة @16kHz) نُدخل الصوت للـ recognizer، والفائض يُحمل للمقطع التالي
+    val all = pending.toByteArray(); pending.reset()
+    if (all.size < 3200) { pending.write(all); return }
+    val head = all.copyOfRange(0, 3200)
+    if (all.size > 3200) pending.write(all, 3200, all.size - 3200)
+    val samples = toFloat(head, 1600)
+    synchronized(lock) { stream?.acceptWaveform(samples, 16000) }
+  }
+
+  private var stepN = 0
+
+  private fun toFloat(data: ByteArray, off: Int, count: Int): FloatArray {
+    val out = FloatArray(count)
+    var i = 0
+    while (i < count) {
+      val lo = data[off + i * 2].toInt() and 0xFF
+      val hi = data[off + i * 2 + 1].toInt() and 0xFF
+      out[i] = (((hi shl 8) or lo).toShort()) / 32768f
+      i++
+    }
+    return out
+  }
+
+  // ------------------------------------------------------------------ التفريغ والاستخراج
+
+  private fun loop() {
+    while (true) {
+      val rec = recognizer; val st = stream
+      if (!enabled || rec == null || st == null) return
+      synchronized(lock) {
+        if (!enabled) return
+        if (rec.isReady(st)) rec.decode(st)
+        val r = rec.getResult(st)
+        val text = r.text.trim()
+        if (text.isNotEmpty()) {
+          if (rec.isEndpoint(st)) {
+            // نهاية الجملة: نترجم النص المفرغ ونُعدّل الـ stream
+            submitTr(text)
+            rec.reset(st)
+          } else {
+            // نص جزئي متجدد: يُعرض فوراً (النص الأصلي كما يُفرغ)
+            if (enabled) onText(text)
+          }
+        }
+      }
+      Thread.sleep(60)
+    }
+  }
+
+  /** يضيف جملة مفرغة لطابور الترجمة؛ يبقى أحدث جملة فقط لتجنب التراكم */
+  private fun submitTr(text: String) {
+    synchronized(lock) {
+      if (!enabled) return
+      while (trQueue.size >= 1) trQueue.removeFirst()
+      trQueue.addLast(text)
+      if (trRunning) return
+      trRunning = true
+    }
+    tr.execute { drainTr() }
+  }
+
+  private fun drainTr() {
+    while (true) {
+      val text = synchronized(lock) {
+        if (!enabled) { trQueue.clear(); trRunning = false; null }
+        else trQueue.removeFirstOrNull() ?: run { trRunning = false; null }
+      } ?: return
+      try {
+        if (enabled) {
+          val t = engine(text)
+          if (enabled && t.isNotBlank()) onText(t)
+        }
+      } catch (e: Exception) {
+        if (enabled) onText(text) // في حال فشل الترجمة نُبقي النص الأصلي ليريه المستخدم
+      }
+    }
+  }
+}

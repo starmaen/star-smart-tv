@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -11,7 +13,22 @@ jobs:
         with: { gradle-version: '8.7' }
       - name: Check pinned signing key
         run: echo "73679c21da2b4390a3318f69b0c04cf2610b21d56bf732c2176a5076e977031f  signing/release.keystore" | sha256sum -c -
+      - name: Read version name
+        run: echo "VERSION_NAME=$(grep -oP "versionName '\K[^']+" app/build.gradle)" >> "$GITHUB_ENV"
       - run: gradle assembleRelease
+      - name: Upload release APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: Star Smart TV v${{ env.VERSION_NAME }}
+          body: |
+            بناء رسمي تم إنشاؤه تلقائياً بواسطة GitHub Actions.
+
+            - الإصدار: v${{ env.VERSION_NAME }}
+            - تم إنشاء التوقيع بالمثل المفتاح المثبّت في المستودع.
+          files: app/build/outputs/apk/release/*.apk
+          allow_updates: true
+          generate_release_notes: true
       - uses: actions/upload-artifact@v4
         with: { name: star-smart-tv-release, path: app/build/outputs/apk/release/*.apk }
       - run: gradle assembleDebug

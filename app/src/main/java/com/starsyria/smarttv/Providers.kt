@@ -365,4 +365,38 @@ object Providers {
       "مزوّد التفريغ faster-whisper يحتاج مزوّد ترجمة: أضف Gemini أو مزوّد نصي (text) أو LibreTranslate"
     }.take(300))
   }
+
+  /**
+   * ترجمة نص جاهز (يأتي من التفريغ المحلي في الترجمة المباشرة المجانية).
+   * يجرّد المزوّدين النصيين بالترتيب: LibreTranslate (بلا مفتاح) أولاً، ثم Gemini النصي، ثم نماذج text.
+   * يُستخدم في وضع "الترجمة المباشرة المجانية" كخيار أساسي، والمزوّدون الحاليون بدورهم خيار ثانٍ.
+   */
+  fun translateText(c: Context, text: String): String {
+    val src = text.trim()
+    if (src.isEmpty()) return ""
+    val now = System.currentTimeMillis()
+    val providers = ready(c).filter { it.optString("type") in setOf("libretranslate", "gemini", "text") }
+    if (providers.isEmpty()) error("لا يوجد مزوّد ترجمة نصية: أضف LibreTranslate (مجاني) أو Gemini أو مزوّد text")
+    val ordered = listOf(providers.first()) + providers.drop(1).sortedBy {
+      when (it.optString("status")) { "ok" -> 0; "fail" -> 2; else -> 1 }
+    }
+    val pairs = ordered.flatMap { p -> modelList(p).ifEmpty { listOf("") }.map { m -> p to m } }
+    val live = pairs.filter { (cooldown[idOf(it.first, it.second)] ?: 0L) <= now }
+    val errors = ArrayList<String>()
+    for ((p, m) in (if (live.isEmpty()) pairs else live).take(3)) {
+      try {
+        val t = when (p.optString("type")) {
+          "libretranslate" -> libreTranslate(p, src, 20000)
+          "gemini" -> geminiCall(p, m, JSONArray().put(JSONObject().put("text", PROMPT)).put(JSONObject().put("text", src)), 20000)
+          else -> chat(p, m, "$PROMPT\n\n$src", 20000)
+        }
+        cooldown.remove(idOf(p, m))
+        if (t.isNotBlank()) return t
+      } catch (e: Exception) {
+        cooldown[idOf(p, m)] = System.currentTimeMillis() + coolFor(e)
+        errors.add("${p.optString("name")}/$m: ${e.message}")
+      }
+    }
+    error(errors.joinToString(" | ").ifEmpty { "لا يوجد مزوّد ترجمة نصية يعمل" }.take(300))
+  }
 }
