@@ -397,11 +397,34 @@ class PlayerActivity : Activity() {
       val vtt = text.trimStart('\uFEFF').startsWith("WEBVTT")
       val file = File(cacheDir, if (vtt) "local.vtt" else "local.srt")
       file.writeText(text)
-      subs = listOf(Uri.fromFile(file))
-      player?.let { if (!it.isCurrentMediaItemLive && it.currentPosition > 0) position = it.currentPosition }
-      prepare()
+      AlertDialog.Builder(this).setTitle("ملف الترجمة")
+        .setPositiveButton("ترجمه إلى العربية") { _, _ -> translateSubs(text, file) }
+        .setNegativeButton("عرضه كما هو") { _, _ -> useSubs(file) }.show()
     } catch (e: Exception) {
       Toast.makeText(this, "تعذّرت قراءة الملف", Toast.LENGTH_LONG).show()
+    }
+  }
+
+  private fun useSubs(file: File) {
+    subs = listOf(Uri.fromFile(file))
+    player?.let { if (!it.isCurrentMediaItemLive && it.currentPosition > 0) position = it.currentPosition }
+    prepare()
+  }
+
+  private fun translateSubs(text: String, file: File) {
+    val dlg = AlertDialog.Builder(this).setTitle("ترجمة الملف").setMessage("0%").setCancelable(false).show()
+    player?.pause()
+    thread {
+      val (out, missing) = SrtTranslator.translate(text, { Providers.translateText(this, it) }) { p ->
+        runOnUiThread { dlg.setMessage("$p%") }
+      }
+      val ar = File(cacheDir, "ar." + file.extension)
+      ar.writeText(out)
+      runOnUiThread {
+        if (isDestroyed) return@runOnUiThread
+        dlg.dismiss(); useSubs(ar)
+        if (missing > 0) Toast.makeText(this, "بقيت $missing جملة دون ترجمة (تحقق من المزوّد)", Toast.LENGTH_LONG).show()
+      }
     }
   }
 

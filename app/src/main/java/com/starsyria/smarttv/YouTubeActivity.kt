@@ -18,6 +18,54 @@ class YouTubeActivity : Activity() {
   private var full: View? = null
   private var fit: View? = null
   private var fullDone: WebChromeClient.CustomViewCallback? = null
+  private lateinit var caption: TextView
+  private var translating = false
+  private val hide = Runnable { caption.visibility = View.GONE }
+  private val direct = DirectTranslator({ Providers.translateText(this, it) }) { t -> runOnUiThread { say(t) } }
+
+  private fun say(t: String) {
+    caption.removeCallbacks(hide)
+    caption.text = t; caption.visibility = View.VISIBLE; caption.bringToFront()
+    caption.postDelayed(hide, (1500L + 60L * t.length).coerceAtMost(6000L))
+  }
+
+  private fun toggle() {
+    if (translating) return stop("أُوقفت الترجمة")
+    if (android.os.Build.VERSION.SDK_INT < 29) return say("ترجمة يوتيوب تحتاج أندرويد 10 أو أحدث")
+    if (!DirectTranslator.hasModel(this)) return say("ثبّت النموذج أولاً من: الإعدادات ← الترجمة المباشرة")
+    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+      return requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 5)
+    val m = getSystemService(android.media.projection.MediaProjectionManager::class.java)
+    runCatching { startActivityForResult(m.createScreenCaptureIntent(), 6) }.onFailure { say("هذا الجهاز لا يدعم الالتقاط") }
+  }
+
+  private fun stop(msg: String) {
+    translating = false
+    stopService(android.content.Intent(this, CaptureService::class.java))
+    direct.release()
+    say(msg)
+  }
+
+  override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+    if (code == 5 && r.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) toggle()
+  }
+
+  override fun onActivityResult(code: Int, result: Int, data: android.content.Intent?) {
+    if (code != 6 || result != RESULT_OK || data == null) return
+    translating = true
+    say("جارٍ تجهيز الترجمة…")
+    kotlin.concurrent.thread {
+      val ok = direct.prepare(this) { m -> runOnUiThread { say(m) } }
+      runOnUiThread {
+        if (ok && translating && !isDestroyed) {
+          CaptureService.sink = direct; CaptureService.data = data
+          CaptureService.onError = { say(it) }
+          startForegroundService(android.content.Intent(this, CaptureService::class.java))
+          say("الترجمة تعمل… شغّل الفيديو")
+        }
+      }
+    }
+  }
 
   @SuppressLint("SetJavaScriptEnabled")
   override fun onCreate(saved: Bundle?) {
@@ -30,6 +78,7 @@ class YouTubeActivity : Activity() {
     bar.addView(Ui.chip(this, "↩ الرئيسية") { Screen.home(this) })
     listOf("مسلسلات عربية كاملة", "أفلام عربية كاملة", "أفلام أجنبية مترجمة", "مسلسلات أجنبية مترجمة",
       "دراما قصيرة مترجمة", "رسوم متحركة بالعربية").forEach { q -> bar.addView(Ui.chip(this, q) { find(q) }) }
+    bar.addView(Ui.chip(this, "🌐 ترجمة مباشرة") { toggle() }, 1)
     val input = EditText(this).apply {
       hint = "ابحث في يوتيوب"; setSingleLine(); imeOptions = EditorInfo.IME_ACTION_SEARCH
       setTextColor(-1); setHintTextColor(0xAAFFFFFF.toInt()); background = Ui.glass(context)
@@ -54,6 +103,7 @@ class YouTubeActivity : Activity() {
           addView(Ui.chip(this@YouTubeActivity, "↩ الرئيسية") { Screen.home(this@YouTubeActivity) }); addView(button); alpha = 0.6f
         }
         fit = group
+        caption.bringToFront()
         root.addView(group, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL))
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         Screen.immersive(this@YouTubeActivity, true)
@@ -64,6 +114,11 @@ class YouTubeActivity : Activity() {
     page.addView(input)
     page.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
     root.addView(page)
+    caption = TextView(this).apply {
+      setTextColor(-1); textSize = 18f; gravity = android.view.Gravity.CENTER
+      setBackgroundColor(0xAA000000.toInt()); setPadding(24, 12, 24, 12); visibility = View.GONE
+    }
+    root.addView(caption, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 80 })
     setContentView(root)
     find(intent.getStringExtra("q").orEmpty().ifBlank { "مسلسلات عربية كاملة" })
   }
@@ -103,5 +158,5 @@ class YouTubeActivity : Activity() {
 
   override fun onPause() { web.onPause(); super.onPause() }
   override fun onResume() { super.onResume(); web.onResume() }
-  override fun onDestroy() { web.destroy(); super.onDestroy() }
+  override fun onDestroy() { if (translating) stop(""); web.destroy(); super.onDestroy() }
 }
