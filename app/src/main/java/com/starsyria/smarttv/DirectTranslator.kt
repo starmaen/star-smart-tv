@@ -113,14 +113,14 @@ class DirectTranslator(
             return true
           } catch (e: Exception) {
             lastErr = e.message ?: e.javaClass.simpleName
-            // احذف الملف الجزئي والاستخراج الناقص: كل محاولة تبدأ من الصفر
-            tmp.delete()
+            // لا تحذف الملف الجزئي: احتفظ به ليُستأنف منه في المحاولة التالية
+            // (تحقق التكامل و verifyArchive يتعاملان مع أي تلف: إذا كان الملف تالفاً
+            //  يُلغيه download/verifyArchive قبل الاستخراج)
             onMsg("تعذّر التنزيل (المحاولة $attempt): $lastErr")
           }
         }
-        // هذه المرآة فشلت بعد 3 محاولات: احذف الملف الجزئي وانتقل إلى المرآة التالية
+        // هذه المرآة فشلت بعد 3 محاولات: احتفظ بالملف الجزئي (كلا المرآتين تخدمان نفس الملف)
         onMsg("تعذّر الوصول للمرآة الأولى، جارٍ تجربة المرآة البديلة…")
-        tmp.delete()
       }
       onMsg("تعذّر تنزيل النموذج من المرآتين: $lastErr")
       return false
@@ -129,38 +129,59 @@ class DirectTranslator(
     /** ينزّل الملف من الصفر (لا استئناف، لأنه قد ينتج ملفاً تالفاً) ويُرسل نسبة التقدم */
     /** ينزّل الملف باستئناف من الملف الجزئي إن وُجد، مع تحقق التكامل في النهاية (لا ينتج ملفاً تالفاً) */
     private fun download(tmp: File, url: String, onMsg: (String) -> Unit) {
-      val existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
-      val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        connectTimeout = 20000
-        readTimeout = 300000
-        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
-        if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
-      }
-      conn.instanceFollowRedirects = true
-      // 416: الملف الجزئي أكبر من الحجم الكامل (تلف) → يحذفه المراقب ويعيد من الصفر
-      if (conn.responseCode == 416) { tmp.delete(); throw java.io.IOException("HTTP 416 (ملف جزئي تالف)") }
-      if (conn.responseCode != 200 && conn.responseCode != 206) throw java.io.IOException("HTTP ${conn.responseCode}")
-      val resume = conn.responseCode == 206 && existing > 0
-      val total = if (resume) existing + conn.contentLength.toLong() else conn.contentLength.toLong()
-      val input = conn.inputStream
-      FileOutputStream(tmp, resume).use { out ->
-        val buf = ByteArray(32768)
-        var read = existing
-        while (true) {
-          val n = input.read(buf)
-          if (n < 0) break
-          out.write(buf, 0, n)
-          read += n
-          if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total).toInt()}%")
-          else if (read % (1024 * 1024 * 4) < 32768) onMsg("جارٍ تنزيل النموذج…")
+      var cur = url
+      var existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
+      // معالجة إعادة التوجيه يدوياً لأن HttpURLConnection يلغي رأس Range عند redirect
+      var conn: HttpURLConnection? = null
+      try {
+        // نتبع redirects يدوياً (حتى 5 مستويات)، مع الحفاظ على رأس Range في كل خطوة
+        for (hop in 0..5) {
+          conn = (URL(cur).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20000
+            readTimeout = 300000
+            instanceFollowRedirects = false // نتحكم نحن في إعادة التوجيه
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
+            if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
+          }
+          val code = conn.responseCode
+          // إعادة التوجيه: نتبع الـ Location ونحتفظ بـ Range
+          if (code in 301..308) {
+            val loc = conn.getHeaderField("Location") ?: break
+            cur = URL(conn.URL, loc).toString()
+            conn.disconnect()
+            conn = null
+            continue
+          }
+          // 416: الملف الجزئي أكبر من الحجم الكامل (تلف) → يحذفه ويعيد من الصفر
+          if (code == 416) { tmp.delete(); existing = 0; throw java.io.IOException("HTTP 416 (ملف جزئي تالف)") }
+          if (code != 200 && code != 206) throw java.io.IOException("HTTP $code")
+          break
         }
-        // تحقق التكامل: حجم الملف النهائي يجب أن يساوي الحجم الكلي المتوقع
-        if (total > 0 && tmp.length() != total) {
-          throw java.io.IOException("ملف النموذج غير مكتمل: المطلوب $total ب.، الموجود ${tmp.length()} ب.")
+        val c = conn ?: throw java.io.IOException("لم يتم الحصول على استجابة")
+        val resume = c.responseCode == 206 && existing > 0
+        val total = if (resume) existing + c.contentLength.toLong() else c.contentLength.toLong()
+        val input = c.inputStream
+        FileOutputStream(tmp, resume).use { out ->
+          val buf = ByteArray(32768)
+          var read = existing
+          while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            read += n
+            if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total).toInt()}%")
+            else if (read % (1024 * 1024 * 4) < 32768) onMsg("جارٍ تنزيل النموذج…")
+          }
+          // تحقق التكامل: حجم الملف النهائي يجب أن يساوي الحجم الكلي المتوقع
+          if (total > 0 && tmp.length() != total) {
+            throw java.io.IOException("ملف النموذج غير مكتمل: المطلوب $total ب.، الموجود ${tmp.length()} ب.")
+          }
         }
+        input.close()
+      } finally {
+        conn?.disconnect()
       }
-      input.close(); conn.disconnect()
     }
 
     /** يتحقق من صلاحية الملف (bzip2 + tar) بقراءة أول عنصر؛ يُرجع true إذا كان سليماً */
