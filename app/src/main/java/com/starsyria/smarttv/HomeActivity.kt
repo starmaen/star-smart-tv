@@ -181,18 +181,23 @@ class HomeActivity : Activity() {
     dlg.setMessage("جارٍ التحضير…")
     dlg.setCancelable(false)
     dlg.show()
+    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     val ctx = this
+    var last = ""
     thread {
       val ok = DirectTranslator.installModel(ctx) { m ->
+        last = m
         runOnUiThread { dlg.setMessage(m) }
       }
       runOnUiThread {
         dlg.dismiss()
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (ok) {
           Toast.makeText(ctx, "تم تثبيت النموذج بنجاح. شغّل الترجمة المباشرة من المشغل.", Toast.LENGTH_LONG).show()
           directSettings()
         } else {
-          Toast.makeText(ctx, "تعذّر تثبيت النموذج. تحقق من الشبكة وحاول مرة أخرى.", Toast.LENGTH_LONG).show()
+          AlertDialog.Builder(ctx).setTitle("تعذّر تثبيت النموذج").setMessage(last)
+            .setPositiveButton("حسناً", null).show()
         }
       }
     }

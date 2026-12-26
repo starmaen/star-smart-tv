@@ -11,6 +11,7 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -20,6 +21,8 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.TimeUnit
 
 /**
  * ترجمة مباشرة مجانية بالكامل:
@@ -40,6 +43,7 @@ class DirectTranslator(
   private var channels = 2
   private var pcm16 = true
   private val pending = ByteArrayOutputStream()
+  private val audio = LinkedBlockingDeque<Pair<FloatArray, Int>>(50)
 
   private var recognizer: OnlineRecognizer? = null
   private var stream: OnlineStream? = null
@@ -55,188 +59,158 @@ class DirectTranslator(
   companion object {
     private const val MODEL_DIR = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"
     private const val MODEL_FILE = "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2"
-    // مرآتان للنموذج: نبدأ بـ GitHub، وإذا فشل ننتقل إلى HuggingFace المرآة
+    // مرآتان لنفس الملف؛ يُقبل الملف فقط إذا طابق الحجم والبصمة
     private val MODEL_URLS = listOf(
       "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$MODEL_FILE",
       "https://huggingface.co/xumo/onnx_models/resolve/main/$MODEL_FILE"
     )
+    private const val ARCHIVE_SIZE = 259051665L
+    private const val ARCHIVE_SHA256 = "7c970c8bbc872a863c92377f79781cbd93cf38c39bf5bbde9c54bcdc9c64054d"
+    private const val ENCODER = "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx"
+    private const val DECODER = "decoder-epoch-75-avg-11-chunk-16-left-128.onnx"
+    private const val JOINER = "joiner-epoch-75-avg-11-chunk-16-left-128.int8.onnx"
+    /** الأحجام الدقيقة للملفات المطلوبة: أي ملف ناقص يُكشف قبل أن يصل للمحرك ويُسقط التطبيق */
+    private val FILES = mapOf(ENCODER to 296583597L, DECODER to 33837085L, JOINER to 8257421L, "tokens.txt" to 195244L)
 
     fun modelDir(c: Context) = File(c.filesDir, "sherpa/$MODEL_DIR")
 
-    /** هل النموذج موجود ومكتمل؟ */
-    fun hasModel(c: Context): Boolean {
-      val d = modelDir(c)
-      if (!d.isDirectory) return false
-      if (!File(d, "tokens.txt").exists() || File(d, "tokens.txt").length() == 0L) return false
-      return listOf("encoder", "decoder", "joiner").all {
-        d.listFiles()?.any { f ->
-          f.isFile && f.length() > 0L &&
-            f.name.startsWith(it) && f.name.endsWith(".onnx")
-        } == true
-      }
-    }
+    private fun complete(d: File) = FILES.all { (name, size) -> File(d, name).length() == size }
 
-    /**
-     * ينزّل النموذج (مرة واحدة) ويفرّغه. يعمل على أي thread خلفية.
-     * - إذا وُجد النموذج مكتملاً يُعيد true مباشرةً (لا يُنزّل مجدداً).
-     * - يُجرّب المرآتين (GitHub ثم HuggingFace)، مع استئناف (resume) وإعادة محاولة.
-     * يُرجع true عند النجاح، ويُرسل رسالة التقدم عبر onMsg.
-     */
+    /** هل النموذج موجود ومكتمل؟ */
+    fun hasModel(c: Context): Boolean = complete(modelDir(c))
+
+    /** ينزّل النموذج (مرة واحدة) ويتحقق منه ثم يفكه. يعمل على thread خلفية. */
+    @Synchronized
     fun ensureModel(c: Context, onMsg: (String) -> Unit): Boolean {
       if (hasModel(c)) { onMsg("النموذج محفوظ على الجهاز، لا حاجة للتنزيل"); return true }
-      val dir = modelDir(c).apply { if (!exists()) mkdirs() }
-      val tmp = File(c.filesDir, "sherpa/model.tar.bz2")
+      val root = File(c.filesDir, "sherpa").apply { mkdirs() }
+      val tmp = File(root, "model.tar.bz2")
+      val staging = File(root, "staging")
+      staging.deleteRecursively()
+      modelDir(c).deleteRecursively() // بقايا ناقصة من محاولة سابقة
 
-      // فحص المساحة أولاً: النموذج يحتاج ~259 م.ب (ملف التنزيل) + ~250 م.ب (الفك) + هامش.
-      // إذا كانت المساحة قليلة، نخبر المستخدم بدقة بدل أن يفشل الفك ثم يُمسح ويُعاد التنزيل من الصفر.
-      val usable = c.getFilesDir().getUsableSpace()
-      val need = 700L * 1024 * 1024
+      val need = (ARCHIVE_SIZE - tmp.length()).coerceAtLeast(0) + FILES.values.sum() + 50L * 1024 * 1024
+      val usable = c.filesDir.usableSpace
       if (usable < need) {
-        onMsg("المساحة المتوفرة غير كافية لتثبيت النموذج. المطلوب ~700 م.ب، المتوفر ${(usable / 1048576).toInt()} م.ب. رجاءً وفّر مساحة ثم حاول مجدداً.")
+        onMsg("المساحة غير كافية: المطلوب ${need / 1048576} م.ب، المتوفر ${usable / 1048576} م.ب")
         return false
       }
 
       var lastErr = ""
-      for (url in MODEL_URLS) {
-        // المرحلة 1: ضمان وجود ملف tar سليم ومكتمل (باستئناف). لا نعيده إذا كان موجوداً وسليماً.
-        var haveTar = false
-        var attempt = 0
-        while (attempt < 3 && !haveTar) {
-          attempt++
-          try {
-            // إذا كان الملف موجوداً ومكتملاً وسليماً مسبقاً، لا نعيد تنزيله (لا نمسح لفشل فك سابق)
-            if (tmp.exists() && tmp.length() > 0L && verifyArchive(tmp)) {
-              haveTar = true
-              onMsg("الملف محفوظ سليم، جارٍ فك النموذج…")
-              break
-            }
-            onMsg("جارٍ تنزيل نموذج التفريغ (259 م.ب، مرة واحدة فقط)…")
-            download(tmp, url, onMsg)
-            if (!verifyArchive(tmp)) {
-              tmp.delete()
-              throw java.io.IOException("ملف النموذج تالف (bzip2/tar غير صالح)")
-            }
-            haveTar = true
-          } catch (e: Exception) {
-            lastErr = e.message ?: e.javaClass.simpleName
-            onMsg("تعذّر التنزيل (المحاولة $attempt): $lastErr")
-            // لا تحذف الملف الجزئي: احتفظ به ليُستأنف منه في المحاولة التالية
-            if (tmp.exists() && tmp.length() == 0L) tmp.delete()
-          }
-        }
-        if (!haveTar) {
-          onMsg("تعذّر تنزيل النموذج من هذه المرآة: $lastErr")
-          continue
-        }
-
-        // المرحلة 2: فك النموذج. هذا هو الاختبار الحقيقي لسلامة الملف.
-        // إذا فشل الفك ⇒ الملف تالف/ناقص فعلاً ⇒ نحذف tar فقط ونعيد التنزيل (صحيح).
-        // إذا نجح الفك لكن hasModel يفشل ⇒ الملف سليم والسبب برمجيّ/مساحة ⇒ نعرض السبب ولا نعيد التنزيل.
-        onMsg("جارٍ فك النموذج… (قد يستغرق بضع دقائق)")
+      var attempt = 0
+      while (tmp.length() != ARCHIVE_SIZE && attempt < 6) {
+        val url = MODEL_URLS[(attempt / 3) % MODEL_URLS.size]
+        attempt++
         try {
-          dir.deleteRecursively()
-          dir.mkdirs()
-          extract(tmp, dir)
-          tmp.delete()
-          if (!hasModel(c)) {
-            val present = dir.listFiles()?.joinToString { "${it.name} (${it.length()} ب.)" } ?: "لا ملفات"
-            lastErr = "استخراج النموذج غير مكتمل. الملفات الحالية: $present"
-            onMsg(lastErr)
-            // لا نعيد التنزيل تلقائياً: الملف قد يكون سليماً والمشكلة في الفك/المساحة.
-            // نترك النموذج المفكوك لفحصه، ونطلب من المستخدم توفير مساحة أو إعادة المحاولة.
-            return false
-          }
-          return true
+          if (tmp.length() > ARCHIVE_SIZE) tmp.delete()
+          download(tmp, url, onMsg)
         } catch (e: Exception) {
           lastErr = e.message ?: e.javaClass.simpleName
-          onMsg("تعذّر فك النموذج: $lastErr")
-          // الفك فشل ⇒ الملف تالف/ناقص فعلاً ⇒ احذف tar لتستأنف التنزيل من نقطة التوقف
-          // (لا نمسح الاستخراج الجزئي هنا، سيُمسح في المحاولة التالية قبل الفك)
-          if (tmp.exists()) tmp.delete()
-          // لا نعود للتنزيل من الصفر إذا كان الملف سليماً؛ ننتقل للمرآة الأخرى فقط إذا استمرت المشكلة
-          return false
+          onMsg("انقطع التنزيل (المحاولة $attempt): $lastErr")
+          Thread.sleep(2000)
         }
       }
-      onMsg("تعذّر تنزيل النموذج من المرآتين: $lastErr")
-      return false
+      if (tmp.length() != ARCHIVE_SIZE) {
+        onMsg("لم يكتمل التنزيل (${tmp.length() / 1048576} من ${ARCHIVE_SIZE / 1048576} م.ب). أعد المحاولة وسيُستأنف من حيث توقف.\n$lastErr")
+        return false
+      }
+
+      onMsg("جارٍ التحقق من سلامة الملف…")
+      if (sha256(tmp) != ARCHIVE_SHA256) {
+        tmp.delete()
+        onMsg("الملف المنزّل لا يطابق النموذج الأصلي (بصمة SHA-256 مختلفة) وحُذف. أعد المحاولة.")
+        return false
+      }
+
+      return try {
+        staging.mkdirs()
+        extract(tmp, staging, onMsg)
+        if (!complete(staging)) throw java.io.IOException("ملفات ناقصة بعد الفك")
+        if (!staging.renameTo(modelDir(c))) throw java.io.IOException("تعذّر نقل ملفات النموذج")
+        tmp.delete()
+        true
+      } catch (e: Throwable) {
+        // الملف المضغوط سليم (البصمة مطابقة) فنحتفظ به: المحاولة التالية تعيد الفك فقط دون تنزيل
+        staging.deleteRecursively()
+        onMsg("تعذّر فك النموذج: ${e.javaClass.simpleName}: ${e.message}")
+        false
+      }
     }
 
-    /** ينزّل الملف باستئناف من الملف الجزئي إن وُجد، مع تحقق التكامل في النهاية (لا ينتج ملفاً تالفاً) */
     private fun download(tmp: File, url: String, onMsg: (String) -> Unit) {
       var cur = url
-      var existing = tmp.takeIf { it.exists() && it.length() > 0 }?.length() ?: 0
-      // معالجة إعادة التوجيه يدوياً لأن HttpURLConnection يلغي رأس Range عند redirect
-      var open: HttpURLConnection? = null
-      try {
-        // نتبع redirects يدوياً (حتى 5 مستويات)، مع الحفاظ على رأس Range في كل خطوة
-        var conn: HttpURLConnection? = null
-        for (hop in 0..5) {
-          val c = (URL(cur).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 20000
-            readTimeout = 300000
-            instanceFollowRedirects = false // نتحكم نحن في إعادة التوجيه
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
-            if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
-          }
-          open = c
+      val existing = tmp.length()
+      // إعادة التوجيه يدوياً للحفاظ على رأس Range
+      for (hop in 0..5) {
+        val c = (URL(cur).openConnection() as HttpURLConnection).apply {
+          connectTimeout = 20000
+          readTimeout = 60000
+          instanceFollowRedirects = false
+          setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) StarSmartTV/1.0")
+          setRequestProperty("Accept-Encoding", "identity")
+          if (existing > 0) setRequestProperty("Range", "bytes=$existing-")
+        }
+        try {
           val code = c.responseCode
-          // إعادة التوجيه: نتبع الـ Location ونحتفظ بـ Range
           if (code in 301..308) {
-            val loc = c.getHeaderField("Location") ?: break
-            cur = URL(c.getURL(), loc).toString()
-            c.disconnect()
+            cur = URL(c.url, c.getHeaderField("Location") ?: throw java.io.IOException("HTTP $code")).toString()
             continue
           }
-          // 416: الملف الجزئي أكبر من الحجم الكامل (تلف) → يحذفه ويعيد من الصفر
-          if (code == 416) { tmp.delete(); existing = 0; throw java.io.IOException("HTTP 416 (ملف جزئي تالف)") }
           if (code != 200 && code != 206) throw java.io.IOException("HTTP $code")
-          conn = c
-          break
-        }
-        val c = conn ?: throw java.io.IOException("لم يتم الحصول على استجابة")
-        val resume = c.responseCode == 206 && existing > 0
-        val total = if (resume) existing + c.contentLength.toLong() else c.contentLength.toLong()
-        val input = c.inputStream
-        FileOutputStream(tmp, resume).use { out ->
-          val buf = ByteArray(32768)
-          var read = existing
-          while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            out.write(buf, 0, n)
-            read += n
-            if (total > 0) onMsg("جارٍ تنزيل النموذج… ${(read * 100 / total).toInt()}%")
-            else if (read % (1024 * 1024 * 4) < 32768) onMsg("جارٍ تنزيل النموذج…")
+          val resume = code == 206
+          var read = if (resume) existing else 0L
+          var shown = -1L
+          c.inputStream.use { input ->
+            FileOutputStream(tmp, resume).use { out ->
+              val buf = ByteArray(65536)
+              while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                read += n
+                val pct = read * 100 / ARCHIVE_SIZE
+                if (pct != shown) { shown = pct; onMsg("جارٍ تنزيل النموذج… $pct%") }
+              }
+            }
           }
-          // تحقق التكامل: حجم الملف النهائي يجب أن يساوي الحجم الكلي المتوقع
-          if (total > 0 && tmp.length() != total) {
-            throw java.io.IOException("ملف النموذج غير مكتمل: المطلوب $total ب.، الموجود ${tmp.length()} ب.")
-          }
+          return
+        } finally {
+          c.disconnect()
         }
-        input.close()
-      } finally {
-        open?.disconnect()
       }
+      throw java.io.IOException("إعادة توجيه متكررة")
     }
 
-    /** يتحقق من صلاحية الملف (bzip2 + tar) بقراءة أول عنصر؛ يُرجع true إذا كان سليماً */
-    private fun verifyArchive(f: File): Boolean = try {
-      TarArchiveInputStream(BZip2CompressorInputStream(FileInputStream(f))).use { tar -> tar.nextEntry }
-      true
-    } catch (e: Exception) { false }
+    private fun sha256(f: File): String {
+      val md = java.security.MessageDigest.getInstance("SHA-256")
+      FileInputStream(f).use { input ->
+        val buf = ByteArray(65536)
+        while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+      }
+      return md.digest().joinToString("") { "%02x".format(it) }
+    }
 
-    /** يستخرج الملفات المطلوبة فقط (encoder/decoder/joiner/tokens) إلى المجلد المحدد */
-    private fun extract(tmp: File, dir: File) {
-      TarArchiveInputStream(BZip2CompressorInputStream(FileInputStream(tmp))).use { tar ->
-        var entry = tar.nextEntry
+    /** يستخرج الملفات المطلوبة فقط. التخزين المؤقت ضروري: bzip2 يقرأ بايتاً بايتاً */
+    private fun extract(tmp: File, dir: File, onMsg: (String) -> Unit) {
+      val total = FILES.values.sum()
+      var done = 0L
+      var shown = -1L
+      TarArchiveInputStream(BZip2CompressorInputStream(BufferedInputStream(FileInputStream(tmp), 1 shl 16))).use { tar ->
+        var entry: TarArchiveEntry? = tar.nextEntry
         while (entry != null) {
-          if (entry.isFile) {
-            val name = entry.name
-            val keep = name.endsWith("tokens.txt") ||
-              (name.endsWith(".onnx") &&
-                (name.contains("encoder") || name.contains("decoder") || name.contains("joiner")))
-            if (keep) FileOutputStream(File(dir, File(name).name)).use { f -> tar.copyTo(f) }
+          val name = entry.name.substringAfterLast('/')
+          if (!entry.isDirectory && name in FILES) {
+            FileOutputStream(File(dir, name)).use { out ->
+              val buf = ByteArray(65536)
+              while (true) {
+                val n = tar.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                done += n
+                val pct = done * 100 / total
+                if (pct != shown) { shown = pct; onMsg("جارٍ فك النموذج… $pct% (لا تغلق التطبيق)") }
+              }
+            }
           }
           entry = tar.nextEntry
         }
@@ -251,7 +225,7 @@ class DirectTranslator(
     fun installModel(c: Context, onMsg: (String) -> Unit): Boolean {
       return try {
         ensureModel(c, onMsg)
-      } catch (e: Exception) {
+      } catch (e: Throwable) {
         onMsg("تعذّر تثبيت النموذج: ${e.message ?: e.javaClass.simpleName}")
         false
       }
@@ -297,20 +271,16 @@ class DirectTranslator(
       if (!okModel) { onMsg("تعذّر إعداد النموذج"); return false }
       synchronized(lock) {
         val d = modelDir(c)
-        val enc = d.listFiles()?.firstOrNull { it.name.startsWith("encoder") && it.name.endsWith(".onnx") }
-          ?: error("ملف الـ encoder غير موجود")
-        val dec = d.listFiles()?.firstOrNull { it.name.startsWith("decoder") && it.name.endsWith(".onnx") }
-          ?: error("ملف الـ decoder غير موجود")
-        val join = d.listFiles()?.firstOrNull { it.name.startsWith("joiner") && it.name.endsWith(".onnx") }
-          ?: error("ملف الـ joiner غير موجود")
         val config = OnlineRecognizerConfig(
           modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
-              encoder = enc.absolutePath, decoder = dec.absolutePath, joiner = join.absolutePath
+              encoder = File(d, ENCODER).absolutePath,
+              decoder = File(d, DECODER).absolutePath,
+              joiner = File(d, JOINER).absolutePath
             ),
             tokens = File(d, "tokens.txt").absolutePath,
             numThreads = 2, provider = "cpu",
-            modelType = "zipformer"
+            modelType = "zipformer2"
           ),
           enableEndpoint = true
         )
@@ -321,7 +291,7 @@ class DirectTranslator(
         startLocked()
         true
       }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
       onMsg("تعذّر إنشاء الـ recognizer: ${e.message ?: e.javaClass.simpleName}")
       false
     }
@@ -338,6 +308,7 @@ class DirectTranslator(
       stream?.let { runCatching { it.release() } }; stream = null
       recognizer?.let { runCatching { it.release() } }; recognizer = null
       pending.reset()
+      audio.clear()
       trQueue.clear(); trRunning = false
     }
   }
@@ -363,13 +334,12 @@ class DirectTranslator(
         pending.write(s and 0xFF); pending.write((s shr 8) and 0xFF)
       }
     }
-    // كل 100 مللي ثانية (1600 عينة @16kHz) نُدخل الصوت للـ recognizer، والفائض يُحمل للمقطع التالي
+    // كل 100 مللي ثانية نرسل المقطع لخيط التفريغ دون تعطيل خيط الصوت
+    val outRate = rate / every // 44.1kHz تعطي 22050 وليس 16000، و sherpa يعيد التشكيل بنفسه
+    if (pending.size() < outRate / 5) return
     val all = pending.toByteArray(); pending.reset()
-    if (all.size < 3200) { pending.write(all); return }
-    val head = all.copyOfRange(0, 3200)
-    if (all.size > 3200) pending.write(all, 3200, all.size - 3200)
-    val samples = toFloat(head, 1600)
-    synchronized(lock) { stream?.acceptWaveform(samples, 16000) }
+    val chunk = toFloat(all, all.size / 2) to outRate
+    while (!audio.offerLast(chunk)) audio.pollFirst()
   }
 
   private var stepN = 0
@@ -389,26 +359,19 @@ class DirectTranslator(
   // ------------------------------------------------------------------ التفريغ والاستخراج
 
   private fun loop() {
-    while (true) {
-      val rec = recognizer; val st = stream
-      if (!enabled || rec == null || st == null) return
+    while (enabled) {
+      val chunk = audio.poll(100, TimeUnit.MILLISECONDS) ?: continue
       synchronized(lock) {
-        if (!enabled) return
-        if (rec.isReady(st)) rec.decode(st)
-        val r = rec.getResult(st)
-        val text = r.text.trim()
-        if (text.isNotEmpty()) {
-          if (rec.isEndpoint(st)) {
-            // نهاية الجملة: نترجم النص المفرغ ونُعدّل الـ stream
-            submitTr(text)
-            rec.reset(st)
-          } else {
-            // نص جزئي متجدد: يُعرض فوراً (النص الأصلي كما يُفرغ)
-            if (enabled) onText(text)
-          }
-        }
+        val rec = recognizer; val st = stream
+        if (!enabled || rec == null || st == null) return
+        st.acceptWaveform(chunk.first, chunk.second)
+        while (rec.isReady(st)) rec.decode(st)
+        val text = rec.getResult(st).text.trim()
+        if (rec.isEndpoint(st)) {
+          if (text.isNotEmpty()) submitTr(text)
+          rec.reset(st)
+        } else if (text.isNotEmpty()) onText(text)
       }
-      Thread.sleep(60)
     }
   }
 
