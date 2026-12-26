@@ -95,6 +95,30 @@ class DirectTranslator(
         "base-tokens.txt" to 816730L, VAD to 643854L),
       emptyList())
 
+    private const val SPEAKER_SIZE = 26485264L
+    private const val SPEAKER_SHA256 = "c4947caf150b8502fdd75bbe4089b971ab1ec42e90ee3ba547faca2cde44d9ee"
+    private const val SPEAKER_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx"
+    private val MARKS = listOf("⚪", "🟡", "🔵", "🟢", "🟣", "🟠", "🔴", "🟤")
+
+    private fun speakerFile(c: Context) = File(c.filesDir, "sherpa/speaker.onnx")
+
+    fun speakersOn(c: Context) = prefs(c).getBoolean("speakers", false) && speakerFile(c).length() == SPEAKER_SIZE
+
+    fun setSpeakers(c: Context, on: Boolean) = prefs(c).edit().putBoolean("speakers", on).apply()
+
+    /** ينزّل نموذج بصمة المتحدث مرة واحدة. على خيط خلفي */
+    fun ensureSpeaker(c: Context, onMsg: (String) -> Unit): Boolean {
+      val f = speakerFile(c)
+      if (f.length() == SPEAKER_SIZE) return true
+      return try {
+        f.parentFile?.mkdirs()
+        val tmp = File(f.path + ".part")
+        if (tmp.length() != SPEAKER_SIZE) download(tmp, SPEAKER_URL, SPEAKER_SIZE, onMsg)
+        if (sha256(tmp) != SPEAKER_SHA256) { tmp.delete(); throw java.io.IOException("ملف غير سليم") }
+        tmp.renameTo(f)
+      } catch (e: Exception) { onMsg("تعذّر التنزيل: ${e.message}"); false }
+    }
+
     private fun prefs(c: Context) = c.getSharedPreferences("direct", Context.MODE_PRIVATE)
 
     private fun is64() = android.os.Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
@@ -338,6 +362,7 @@ class DirectTranslator(
           ),
           enableEndpoint = true
         )
+        tagger = if (speakersOn(c)) runCatching { SpeakerTagger(speakerFile(c)) }.getOrNull() else null
         val rec = OnlineRecognizer(null, config)
         stream = rec.createStream()
         recognizer = rec
@@ -352,6 +377,8 @@ class DirectTranslator(
   }
 
   @Volatile private var whisper: WhisperEngine? = null
+  @Volatile private var tagger: SpeakerTagger? = null
+  private val lengths = ArrayDeque<Int>() // طول النص قبل كل مقطع صوتي، لتحديد موضع القطع
 
   private fun startLocked() {
     if (!enabled) { enabled = true; asr.execute { loop() } }
@@ -361,6 +388,7 @@ class DirectTranslator(
     synchronized(lock) {
       enabled = false
       modelReady = false
+      tagger?.let { t -> tagger = null; asr.execute { t.release() } }
       // يُحرَّر على خيط التفريغ نفسه بعد خروج الحلقة، لا أثناء عمله
       whisper?.let { w -> whisper = null; asr.execute { w.release() } }
       stream?.let { runCatching { it.release() } }; stream = null
@@ -450,6 +478,9 @@ class DirectTranslator(
       synchronized(lock) {
         val rec = recognizer; val st = stream
         if (!enabled || rec == null || st == null) return
+        val tg = tagger
+        val before = tg?.current ?: -1
+        val changed = tg?.feed(chunk.first, chunk.second) == true
         st.acceptWaveform(chunk.first, chunk.second)
         while (rec.isReady(st)) rec.decode(st)
         val text = rec.getResult(st).text.trim()
@@ -458,6 +489,15 @@ class DirectTranslator(
         val end = rec.isEndpoint(st)
         val rest = text.drop(sent).trim()
         // نرسل المقطع دون تصفير المحرك حتى لا تضيع الكلمات عند موضع القطع
+        // تغيّر المتحدث: ما قبل نحو 1.2 ثانية يخص المتحدث السابق
+        if (changed && lengths.size > 0) {
+          val old = minOf(lengths.first(), text.length)
+          val space = text.lastIndexOf(' ', old)
+          val at = if (space > sent) space else old
+          if (at > sent) { submitTr(text.substring(sent, at).trim(), before); sent = at }
+        }
+        lengths.addLast(text.length)
+        if (lengths.size > 6) lengths.removeFirst()
         var cut = -1
         if (end || (rest.isNotEmpty() && (stillMs >= 900 || rest.last() in ".?!؟。？！"))) cut = text.length
         else if (rest.length >= 100 || rest.split(' ').size >= 18) {
@@ -466,17 +506,17 @@ class DirectTranslator(
         }
         if (cut >= 0) {
           val part = text.substring(minOf(sent, cut), cut).trim()
-          if (part.any { it.isLetterOrDigit() }) submitTr(part)
+          if (part.any { it.isLetterOrDigit() }) submitTr(part, tg?.current ?: -1)
           sent = cut
         }
-        if (end) { rec.reset(st); sent = 0; seenLen = 0; stillMs = 0 }
+        if (end) { lengths.clear(); rec.reset(st); sent = 0; seenLen = 0; stillMs = 0 }
       }
     }
   }
 
   /** الترجمة متوازية والعرض بترتيب الكلام: لا تُرمى جملة لأن التي بعدها سبقتها */
-  private fun submitTr(text: String) {
-    if (!enabled) return
+  private fun submitTr(text: String, speaker: Int = -1) {
+    if (!enabled || text.isBlank()) return
     val id = ++seq
     val born = SystemClock.elapsedRealtime()
     val job = workers.submit(Callable {
@@ -490,7 +530,7 @@ class DirectTranslator(
         // مهلة قراءة للجملة السابقة، وتُلغى عند تراكم الانتظار
         if (seq - id < 2) Thread.sleep((nextShowAt - SystemClock.elapsedRealtime()).coerceIn(0L, 2500L))
         if (enabled && id > shownSeq && t.isNotEmpty()) {
-          onText(t)
+          onText(if (speaker >= 0) "${MARKS[speaker % MARKS.size]} $t" else t)
           nextShowAt = SystemClock.elapsedRealtime() + 800L + 35L * t.length
         }
       } catch (e: Exception) {

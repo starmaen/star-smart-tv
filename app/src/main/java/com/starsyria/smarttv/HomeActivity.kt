@@ -164,7 +164,8 @@ class HomeActivity : Activity() {
         DirectTranslator.WHISPER -> "Whisper (الأدق)"
         DirectTranslator.LIGHT -> "خفيف"
         else -> "متدفق كبير"
-      } + ")"
+      } + ")",
+      "تمييز المتحدثين: " + if (DirectTranslator.speakersOn(this)) "مفعّل ✓" else "متوقف"
     )) { i ->
       when (i) {
         0 -> Toast.makeText(this,
@@ -174,8 +175,25 @@ class HomeActivity : Activity() {
         2 -> verifyModelDialog()
         3 -> deleteModel()
         5 -> chooseModel()
+        6 -> toggleSpeakers()
         else -> AlertDialog.Builder(this).setTitle("الترجمة المباشرة (المجانية)")
           .setMessage("ترجمة صوتية مباشرة مجانية بالكامل على الجهاز:\n\n• التفريغ الصوتي لحظي ومباشر على الجهاز (sherpa-onnx).\n• لا تحتاج شبكة أثناء التشغيل بعد التثبيت.\n• الخفيف (57 م.ب): للشاشات، يفهم الكلام الإنجليزي فقط.\n• الكبير (259 م.ب): متعدد اللغات، للأجهزة القوية.\n• المزوّدون الحاليون يظلون كخيار ثانٍ.\n\nثبّت النموذج من هنا، ثم شغّله من قائمة «ترجمة AI» في المشغل.").show()
+      }
+    }
+  }
+
+  private fun toggleSpeakers() {
+    if (DirectTranslator.speakersOn(this)) { DirectTranslator.setSpeakers(this, false); return directSettings() }
+    val dlg = AlertDialog.Builder(this).setTitle("تمييز المتحدثين").setMessage("جارٍ التجهيز…").setCancelable(false).show()
+    var last = ""
+    kotlin.concurrent.thread {
+      val ok = DirectTranslator.ensureSpeaker(this) { m -> last = m; runOnUiThread { dlg.setMessage(m.replace("النموذج", "نموذج المتحدث")) } }
+      runOnUiThread {
+        if (isDestroyed) return@runOnUiThread
+        dlg.dismiss()
+        if (ok) DirectTranslator.setSpeakers(this, true)
+        else Toast.makeText(this, last, Toast.LENGTH_LONG).show()
+        directSettings()
       }
     }
   }
