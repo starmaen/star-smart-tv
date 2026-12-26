@@ -160,8 +160,11 @@ class HomeActivity : Activity() {
     pick("الترجمة المباشرة (المجانية)", listOf(
       if (installed) "✓ النموذج مثبّت وجاهز" else "✗ النموذج غير مثبّت",
       "تثبيت / تحديث النموذج", "التحقق من النموذج", "حذف النموذج", "معلومات",
-      if (DirectTranslator.selected(this) === DirectTranslator.LIGHT) "النموذج: خفيف (إنجليزي فقط، 57 م.ب)"
-      else "النموذج: كبير (متعدد اللغات، 259 م.ب)"
+      "النموذج: " + when (DirectTranslator.selected(this)) {
+        DirectTranslator.WHISPER -> "Whisper (الأدق)"
+        DirectTranslator.LIGHT -> "خفيف"
+        else -> "متدفق كبير"
+      }
     )) { i ->
       when (i) {
         0 -> Toast.makeText(this,
@@ -178,9 +181,9 @@ class HomeActivity : Activity() {
   }
 
   private fun chooseModel() {
-    pick("اختر النموذج", listOf("خفيف: إنجليزي فقط، 57 م.ب (للشاشات)", "كبير: متعدد اللغات، 259 م.ب")) { i ->
-      DirectTranslator.select(this, if (i == 0) DirectTranslator.LIGHT else DirectTranslator.BIG)
-      if (i == 1 && android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty())
+    pick("اختر النموذج", listOf("خفيف: إنجليزي فقط، 57 م.ب (للشاشات)", "كبير: متعدد اللغات، 259 م.ب", "Whisper: جمل كاملة، الأدق للأفلام، 208 م.ب")) { i ->
+      DirectTranslator.select(this, when (i) { 0 -> DirectTranslator.LIGHT; 1 -> DirectTranslator.BIG; else -> DirectTranslator.WHISPER })
+      if (i > 0 && android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty())
         Toast.makeText(this, "هذا الجهاز 32 بت: يعمل عليه النموذج الخفيف فقط", Toast.LENGTH_LONG).show()
       directSettings()
     }

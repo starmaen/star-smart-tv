@@ -46,7 +46,7 @@ class DirectTranslator(
   private var channels = 2
   private var pcm16 = true
   private val pending = ByteArrayOutputStream()
-  private val audio = LinkedBlockingDeque<Pair<FloatArray, Int>>(15) // 3 ثوانٍ: لا نسمح بتأخر أكبر
+  private val audio = LinkedBlockingDeque<Pair<FloatArray, Int>>(75) // 15 ثانية: لا يضيع صوت أثناء تفريغ الجملة
 
   private var recognizer: OnlineRecognizer? = null
   private var stream: OnlineStream? = null
@@ -83,7 +83,16 @@ class DirectTranslator(
       mapOf("encoder.onnx" to 70092599L, "decoder.onnx" to 617488L, "joiner.onnx" to 336817L, "tokens.txt" to 6310L),
       emptyList())
 
-    private const val MAX_LATE_MS = 7000L
+    private const val MAX_LATE_MS = 12000L
+    private const val VAD = "silero_vad.onnx"
+    private const val VAD_SHA256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+
+    /** الأدق للأفلام: جمل كاملة، لغات كثيرة */
+    val WHISPER = Model("whisper", "sherpa-onnx-whisper-base", 207557382L, "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de",
+      "base-encoder.int8.onnx", "base-decoder.int8.onnx", "",
+      mapOf("base-encoder.int8.onnx" to 29120534L, "base-decoder.int8.onnx" to 130672026L,
+        "base-tokens.txt" to 816730L, VAD to 643854L),
+      emptyList())
 
     private fun prefs(c: Context) = c.getSharedPreferences("direct", Context.MODE_PRIVATE)
 
@@ -94,7 +103,8 @@ class DirectTranslator(
       if (!is64()) return LIGHT
       val tv = (c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-      return when (prefs(c).getString("model", null) ?: if (tv) "light" else "big") {
+      return when (prefs(c).getString("model", null) ?: if (tv) "light" else "whisper") {
+        "whisper" -> WHISPER
         "light" -> LIGHT
         else -> BIG
       }
@@ -156,6 +166,11 @@ class DirectTranslator(
       return try {
         staging.mkdirs()
         extract(tmp, staging, m, onMsg)
+        if (VAD in m.files) {
+          val vad = File(staging, VAD)
+          download(vad, "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$VAD", m.files.getValue(VAD), onMsg)
+          if (sha256(vad) != VAD_SHA256) throw java.io.IOException("ملف كاشف الكلام غير سليم")
+        }
         if (!complete(staging, m)) throw java.io.IOException("ملفات ناقصة بعد الفك")
         if (!staging.renameTo(modelDir(c, m))) throw java.io.IOException("تعذّر نقل ملفات النموذج")
         tmp.delete()
@@ -303,6 +318,12 @@ class DirectTranslator(
       synchronized(lock) {
         val m = selected(c)
         val d = modelDir(c, m)
+        if (m === WHISPER) {
+          whisper = WhisperEngine(d)
+          modelReady = true
+          startLocked()
+          return@synchronized true
+        }
         val config = OnlineRecognizerConfig(
           modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
@@ -329,6 +350,8 @@ class DirectTranslator(
     }
   }
 
+  @Volatile private var whisper: WhisperEngine? = null
+
   private fun startLocked() {
     if (!enabled) { enabled = true; asr.execute { loop() } }
   }
@@ -337,6 +360,8 @@ class DirectTranslator(
     synchronized(lock) {
       enabled = false
       modelReady = false
+      // يُحرَّر على خيط التفريغ نفسه بعد خروج الحلقة، لا أثناء عمله
+      whisper?.let { w -> whisper = null; asr.execute { w.release() } }
       stream?.let { runCatching { it.release() } }; stream = null
       recognizer?.let { runCatching { it.release() } }; recognizer = null
       pending.reset()
@@ -393,7 +418,7 @@ class DirectTranslator(
   @Volatile private var shownSeq = 0L
   /** طلبان متوازيان، وينتظر أحدث مقطع فقط: المشهد الفائت لا يُترجم متأخراً */
   private val workers = ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS,
-    ArrayBlockingQueue<Runnable>(1), ThreadPoolExecutor.DiscardOldestPolicy())
+    ArrayBlockingQueue<Runnable>(4), ThreadPoolExecutor.DiscardOldestPolicy())
 
   private fun toFloat(data: ByteArray, count: Int): FloatArray {
     val out = FloatArray(count)
@@ -410,6 +435,15 @@ class DirectTranslator(
   // ------------------------------------------------------------------ التفريغ والاستخراج
 
   private fun loop() {
+    whisper?.let { w ->
+      try {
+        while (enabled && whisper === w) {
+          val chunk = audio.poll(100, TimeUnit.MILLISECONDS) ?: continue
+          w.feed(chunk.first, chunk.second) { submitTr(it) }
+        }
+      } catch (e: Throwable) { onText("خطأ في التفريغ: ${e.message}") }
+      return
+    }
     while (enabled) {
       val chunk = audio.poll(100, TimeUnit.MILLISECONDS) ?: continue
       synchronized(lock) {
