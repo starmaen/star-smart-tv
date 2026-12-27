@@ -119,6 +119,9 @@ class DirectTranslator(
       } catch (e: Exception) { onMsg("تعذّر التنزيل: ${e.message}"); false }
     }
 
+    /** محرك الهاتف: لا ملفات للتنزيل */
+    val PHONE = Model("phone", "phone", 0L, "", "", "", "", emptyMap(), emptyList())
+
     private fun prefs(c: Context) = c.getSharedPreferences("direct", Context.MODE_PRIVATE)
 
     private fun is64() = android.os.Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
@@ -130,6 +133,7 @@ class DirectTranslator(
         android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
       return when (prefs(c).getString("model", null) ?: if (tv) "light" else "big") {
         "whisper" -> WHISPER
+        "phone" -> PHONE
         "light" -> LIGHT
         else -> BIG
       }
@@ -343,6 +347,13 @@ class DirectTranslator(
       synchronized(lock) {
         val m = selected(c)
         val d = modelDir(c, m)
+        if (m === PHONE) {
+          if (android.os.Build.VERSION.SDK_INT < 33) { onMsg("محرك الهاتف يحتاج أندرويد 13 أو أحدث"); return@synchronized false }
+          phone = PhoneEngine(c.applicationContext, { submitTr(it) }, { onText(it) })
+          modelReady = true
+          startLocked()
+          return@synchronized true
+        }
         if (m === WHISPER) {
           whisper = WhisperEngine(d)
           modelReady = true
@@ -378,6 +389,7 @@ class DirectTranslator(
   }
 
   @Volatile private var whisper: WhisperEngine? = null
+  @Volatile private var phone: PhoneEngine? = null
   @Volatile private var tagger: SpeakerTagger? = null
   private val lengths = ArrayDeque<Int>() // طول النص قبل كل مقطع صوتي، لتحديد موضع القطع
 
@@ -389,6 +401,7 @@ class DirectTranslator(
     synchronized(lock) {
       enabled = false
       modelReady = false
+      phone?.close(); phone = null
       tagger?.let { t -> tagger = null; asr.execute { t.release() } }
       // يُحرَّر على خيط التفريغ نفسه بعد خروج الحلقة، لا أثناء عمله
       whisper?.let { w -> whisper = null; asr.execute { w.release() } }
@@ -474,6 +487,13 @@ class DirectTranslator(
   // ------------------------------------------------------------------ التفريغ والاستخراج
 
   private fun loop() {
+    phone?.let { p ->
+      while (enabled && phone === p) {
+        val chunk = audio.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        p.feed(chunk.first, chunk.second)
+      }
+      return
+    }
     whisper?.let { w ->
       try {
         while (enabled && whisper === w) {

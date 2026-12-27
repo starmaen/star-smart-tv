@@ -163,6 +163,7 @@ class HomeActivity : Activity() {
       "تغيير النموذج (الحالي: " + when (DirectTranslator.selected(this)) {
         DirectTranslator.WHISPER -> "Whisper (الأدق)"
         DirectTranslator.LIGHT -> "خفيف"
+        DirectTranslator.PHONE -> "محرك الهاتف"
         else -> "متدفق كبير"
       } + ")",
       "تمييز المتحدثين: " + if (DirectTranslator.speakersOn(this)) "مفعّل ✓" else "متوقف"
@@ -199,9 +200,10 @@ class HomeActivity : Activity() {
   }
 
   private fun chooseModel() {
-    pick("اختر النموذج", listOf("خفيف: إنجليزي فقط، 57 م.ب (للشاشات)", "كبير: متعدد اللغات، 259 م.ب", "Whisper: جمل كاملة، الأدق للأفلام، 208 م.ب")) { i ->
-      DirectTranslator.select(this, when (i) { 0 -> DirectTranslator.LIGHT; 1 -> DirectTranslator.BIG; else -> DirectTranslator.WHISPER })
-      if (i > 0 && android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty())
+    pick("اختر النموذج", listOf("خفيف: إنجليزي فقط، 57 م.ب (للشاشات)", "كبير: متعدد اللغات، 259 م.ب", "Whisper: جمل كاملة، الأدق للأفلام، 208 م.ب", "محرك الهاتف (تجريبي، إنجليزي، أندرويد 13+)")) { i ->
+      DirectTranslator.select(this, when (i) { 0 -> DirectTranslator.LIGHT; 1 -> DirectTranslator.BIG; 2 -> DirectTranslator.WHISPER; else -> DirectTranslator.PHONE })
+      if (i == 3) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 5)
+      if (i in 1..2 && android.os.Build.SUPPORTED_64_BIT_ABIS.isEmpty())
         Toast.makeText(this, "هذا الجهاز 32 بت: يعمل عليه النموذج الخفيف فقط", Toast.LENGTH_LONG).show()
       directSettings()
     }
