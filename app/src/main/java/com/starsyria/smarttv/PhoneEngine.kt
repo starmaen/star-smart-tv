@@ -20,6 +20,14 @@ class PhoneEngine(private val c: Context, private val onSentence: (String) -> Un
   private var errors = 0
   @Volatile private var closed = false
 
+  // تقطيع فوري: عدد الكلمات المرسلة من المقطع الجاري
+  private var sent = 0
+  private var partial = emptyList<String>()
+  @Volatile private var hasPartials = false
+  private var spokenMs = 0L
+  private var quietMs = 0L
+  private val commitAll = Runnable { commit(partial.size) }
+
   /** يُستدعى من خيط التفريغ */
   fun feed(x: FloatArray, sampleRate: Int) {
     if (closed) return
@@ -30,12 +38,18 @@ class PhoneEngine(private val c: Context, private val onSentence: (String) -> Un
       val v = (x[i] * 32767).toInt().coerceIn(-32768, 32767)
       b[2 * i] = v.toByte(); b[2 * i + 1] = (v shr 8).toByte()
     }
-    try { o.write(b) } catch (e: java.io.IOException) { out = null }
+    var energy = 0f
+    for (v in x) energy += v * v
+    val ms = x.size * 1000L / sampleRate
+    if (kotlin.math.sqrt(energy / x.size) < 0.012f) quietMs += ms else { quietMs = 0; spokenMs += ms }
+    val cut = !hasPartials && ((spokenMs > 3500 && quietMs >= 200) || spokenMs > 6500)
+    try { o.write(b); if (cut) { o.write(ByteArray(sampleRate * 2 * 7 / 10)); spokenMs = 0 } } catch (e: java.io.IOException) { out = null }
   }
 
   private fun start() {
     if (closed) return
     stopSession()
+    sent = 0; partial = emptyList()
     try {
       if (!SpeechRecognizer.isRecognitionAvailable(c)) return onStatus("لا يوجد محرك تعرف على الكلام في هذا الجهاز")
       val pipe = ParcelFileDescriptor.createPipe()
@@ -44,6 +58,8 @@ class PhoneEngine(private val c: Context, private val onSentence: (String) -> Un
       val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 500)
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
         .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
@@ -53,9 +69,22 @@ class PhoneEngine(private val c: Context, private val onSentence: (String) -> Un
     } catch (e: Exception) { onStatus("تعذّر تشغيل محرك الهاتف: ${e.message}") }
   }
 
+  private fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+    ?.firstOrNull()?.split(' ')?.filter { it.isNotBlank() } ?: emptyList()
+
+  private fun commit(upTo: Int) {
+    if (upTo > sent && upTo <= partial.size) {
+      onSentence(partial.subList(sent, upTo).joinToString(" "))
+      sent = upTo
+    }
+  }
+
   private fun emit(b: Bundle) {
     errors = 0
-    b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let(onSentence)
+    main.removeCallbacks(commitAll)
+    val w = words(b)
+    if (w.isNotEmpty()) { partial = w; commit(w.size) }
+    sent = 0; partial = emptyList(); spokenMs = 0
   }
 
   private fun restart() { if (!closed) main.postDelayed({ start() }, 200) }
@@ -74,11 +103,22 @@ class PhoneEngine(private val c: Context, private val onSentence: (String) -> Un
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() {}
-    override fun onPartialResults(partialResults: Bundle?) {}
+    override fun onPartialResults(partialResults: Bundle?) {
+      val w = words(partialResults)
+      if (w.isEmpty()) return
+      hasPartials = true
+      if (w.size < sent) sent = 0 // بدأ المحرك مقطعاً جديداً
+      val changed = w != partial
+      partial = w
+      // كل نحو 10 كلمات، مع ترك آخر كلمتين لأنهما قد تتغيران
+      if (w.size - sent >= 12) commit(w.size - 2)
+      if (changed) { main.removeCallbacks(commitAll); main.postDelayed(commitAll, 1000) }
+    }
     override fun onEvent(eventType: Int, params: Bundle?) {}
   }
 
   private fun stopSession() {
+    main.removeCallbacks(commitAll)
     runCatching { rec?.destroy() }; rec = null
     runCatching { out?.close() }; out = null
     runCatching { readSide?.close() }; readSide = null
