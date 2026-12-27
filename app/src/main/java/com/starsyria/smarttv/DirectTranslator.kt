@@ -357,10 +357,11 @@ class DirectTranslator(
               joiner = File(d, m.joiner).absolutePath
             ),
             tokens = File(d, "tokens.txt").absolutePath,
-            numThreads = 2, provider = "cpu",
+            numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4), provider = "cpu",
             modelType = "zipformer2"
           ),
-          enableEndpoint = true
+          enableEndpoint = true,
+          blankPenalty = 1.0f
         )
         tagger = if (speakersOn(c)) runCatching { SpeakerTagger(speakerFile(c)) }.getOrNull() else null
         val rec = OnlineRecognizer(null, config)
@@ -434,7 +435,14 @@ class DirectTranslator(
     if (pending.size() < outRate / 5) return
     val all = pending.toByteArray(); pending.reset()
     val chunk = toFloat(all, all.size / 2) to outRate
-    while (!audio.offerLast(chunk)) audio.pollFirst()
+    while (!audio.offerLast(chunk)) {
+      audio.pollFirst()
+      // تشخيص: ضياع صوت هنا يعني أن المعالج لا يلاحق النموذج
+      if (SystemClock.elapsedRealtime() - warnedAt > 30_000) {
+        warnedAt = SystemClock.elapsedRealtime()
+        onText("⚠️ الهاتف أبطأ من الصوت، يضيع جزء من الكلام")
+      }
+    }
   }
 
   private var stepN = 0
@@ -448,6 +456,8 @@ class DirectTranslator(
   private val workers = ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue<Runnable>())
   private val display = Executors.newSingleThreadExecutor()
   private var nextShowAt = 0L
+  private var lastLine = ""
+  private var warnedAt = 0L
 
   private fun toFloat(data: ByteArray, count: Int): FloatArray {
     val out = FloatArray(count)
@@ -519,9 +529,10 @@ class DirectTranslator(
     if (!enabled || text.isBlank()) return
     val id = ++seq
     val born = SystemClock.elapsedRealtime()
+    val src = if (text == text.uppercase()) text.lowercase() else text
     val job = workers.submit(Callable {
       if (!enabled || id <= shownSeq || SystemClock.elapsedRealtime() - born > MAX_LATE_MS) ""
-      else runCatching { engine(text) }.getOrElse { engine(text) } // إعادة محاولة واحدة
+      else runCatching { engine(src) }.getOrElse { engine(src) } // إعادة محاولة واحدة
     })
     display.execute {
       if (!enabled || id <= shownSeq) return@execute
@@ -530,7 +541,9 @@ class DirectTranslator(
         // مهلة قراءة للجملة السابقة، وتُلغى عند تراكم الانتظار
         if (seq - id < 2) Thread.sleep((nextShowAt - SystemClock.elapsedRealtime()).coerceIn(0L, 2500L))
         if (enabled && id > shownSeq && t.isNotEmpty()) {
-          onText(if (speaker >= 0) "${MARKS[speaker % MARKS.size]} $t" else t)
+          val line = if (speaker >= 0) "${MARKS[speaker % MARKS.size]} $t" else t
+          onText(if (SystemClock.elapsedRealtime() < nextShowAt) "$lastLine\n$line" else line)
+          lastLine = line
           nextShowAt = SystemClock.elapsedRealtime() + 800L + 35L * t.length
         }
       } catch (e: Exception) {
